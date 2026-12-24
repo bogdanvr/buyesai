@@ -1,0 +1,22 @@
+{% load static %}
+<header class="header">
+    <div class="container header-inner">
+        <a class="logo-block" href="/" aria-label="BUYES AI — главная">
+            <img src="{% static 'img/buyes-wh.svg' %}" width="112" height="49" alt="BUYES">
+        </a>
+        <nav class="nav" id="navigation" aria-label="Основное меню">
+            <a href="{% url 'solutions' %}" {% if page == 'solutions' %}aria-current="page"{% endif %}>Решения</a>
+            <a href="{% url 'cases' %}" {% if page == 'cases' %}aria-current="page"{% endif %}>Кейсы</a>
+            <a href="/#process">Как работаем</a>
+            <a href="/#quiz">Калькулятор</a>
+            <a href="{% url 'contacts' %}" {% if page == 'contacts' %}aria-current="page"{% endif %}>Контакты</a>
+            <a href="#cta-final" class="mobile-only">Бесплатный AI-аудит</a>
+            <a class="mobile-only" href="tel:{{ main_contact.phone|default:'+79136352211' }}">{{ main_contact.visible_phone|default:'+7 (913) 635-22-11' }}</a>
+        </nav>
+        <a class="phone-link" href="tel:{{ main_contact.phone|default:'+79136352211' }}">
+            {{ main_contact.visible_phone|default:'+7 (913) 635-22-11' }}
+        </a>
+        <button class="outline" @click="openDiscuss('Обсудить проект')">Обсудить проект {% include 'public/arrow.html' %}</button>
+        <button class="burger" aria-label="Меню" aria-expanded="false" aria-controls="navigation"><span></span><span></span></button>
+    </div>
+</header>

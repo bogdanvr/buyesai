@@ -1,0 +1,29 @@
+<section id="cases" class="band showcase">
+    <div class="container">
+        <div class="spread">
+            <div>
+                <p class="kicker">Кейсы BUYES AI</p>
+                <h2>Результаты внедрения</h2>
+            </div>
+            <a class="more" href="{% url 'cases' %}">Все кейсы</a>
+        </div>
+        <div class="selector" role="group" aria-label="Выберите отдел">
+            {% for key, item in solutions.items %}{% if item.case %}
+            <button type="button" :aria-pressed="activeCase === '{{ key }}'" @click="activeCase = '{{ key }}'">{{ item.area }}</button>
+            {% endif %}{% endfor %}
+        </div>
+        <div aria-live="polite">
+            {% for key, project in cases.items %}
+            <article v-show="activeCase === '{{ project.solution }}'" class="feature">
+                {% include 'public/art.html' with scene=project.solution %}
+                <div>
+                    <p class="caption">{{ project.client }}</p>
+                    <h3>{{ project.title }}</h3>
+                    <div class="highlight"><strong>{{ project.metrics.0.0 }}</strong>{{ project.metrics.0.1 }}</div>
+                    <a href="{% url 'case_detail' key %}" class="more">Читать кейс</a>
+                </div>
+            </article>
+            {% endfor %}
+        </div>
+    </div>
+</section>

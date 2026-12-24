@@ -1,0 +1,15 @@
+<section id="who" class="band paper">
+    <div class="container" id="solutions">
+        <a class="back" href="/">Главная</a>
+        <h1>Решения для бизнеса</h1>
+        <div class="directory">
+            {% for key, item in solutions.items %}
+            <a href="{% url 'solution_detail' key %}">
+                {% include 'public/area-icon.html' %}<strong>{{ item.area }}</strong>
+                <span>{{ item.short }}{% if page == 'solutions' and item.price %}<small>{{ item.price }}</small>{% endif %}</span>
+                {% include 'public/arrow.html' %}
+            </a>
+            {% endfor %}
+        </div>
+    </div>
+</section>

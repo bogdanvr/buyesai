@@ -1,6 +1,7 @@
 from django.urls import include, path
 
 urlpatterns = [
+    path("keyword-analyses/", include("api.v1.keyword_analyses.urls")),
     path("communications/", include("api.v1.communications.urls")),
     path("leads/", include("api.v1.leads.urls")),
     path("deals/", include("api.v1.deals.urls")),

@@ -7,7 +7,14 @@ from crm.models import LeadSource, TrafficSource
 from main.models import WebsiteSession, WebsiteSessionEvent
 
 
+FUNNEL_EVENTS = {
+    "case_viewed": "Просмотр кейса",
+    "solution_viewed": "Просмотр решения",
+    "form_started": "Начало заполнения формы",
+}
+
 TRACKING_EVENT_TYPES = {
+    *FUNNEL_EVENTS,
     "page_view",
     "chat_opened",
     "first_message_sent",
@@ -172,7 +179,7 @@ def _site_action_label(event_type: str, payload: dict | None = None) -> str:
     if normalized_event_type == "form_submitted":
         form_type = _clean_text(payload.get("form_type"))
         return f"Клик по форме {form_type}" if form_type else "Отправка формы"
-    return normalized_event_type or "Событие сайта"
+    return FUNNEL_EVENTS.get(normalized_event_type, normalized_event_type or "Событие сайта")
 
 
 def _site_action_code(event_type: str, payload: dict | None = None) -> str:

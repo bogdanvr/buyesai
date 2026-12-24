@@ -75,6 +75,16 @@
                 result[key] = value;
             }
         });
+        // Keep the campaign when a visitor follows internal links to a case or offer.
+        try {
+            if (Object.keys(result).length) {
+                window.sessionStorage.setItem('buyes_campaign', JSON.stringify(result));
+            } else {
+                result = JSON.parse(window.sessionStorage.getItem('buyes_campaign') || '{}');
+            }
+        } catch (_) {
+            // Storage can be disabled. Current URL parameters still work.
+        }
         return result;
     }
 
@@ -101,6 +111,7 @@
 
     function saveBaseStateFromPayload(payload) {
         var state = getState();
+        state.session_id = payload.session_id;
         state.landing_url = state.landing_url || normalizeText(payload.landing_url);
         state.yclid = state.yclid || normalizeText(payload.yclid);
         if (payload.client_id) {
@@ -185,13 +196,14 @@
             await postJson(SESSION_URL, payload);
             markEventSent('page_view');
 
-            var clientId = await requestMetrikaClientId();
-            if (clientId) {
+            // Recording a visit or starting a form must not wait for third-party analytics.
+            requestMetrikaClientId().then(function (clientId) {
+                if (!clientId) return;
                 var updatedPayload = getBasePayload();
                 updatedPayload.client_id = clientId;
                 saveBaseStateFromPayload(updatedPayload);
-                await postJson(SESSION_URL, updatedPayload);
-            }
+                return postJson(SESSION_URL, updatedPayload);
+            }).catch(function () {});
 
             return getState();
         })().catch(function () {
@@ -223,7 +235,8 @@
     }
 
     async function enrichPayload(payload) {
-        await initTracking();
+        // Forms use the locally saved session even while analytics is offline.
+        initTracking();
         payload = payload && typeof payload === 'object' ? payload : {};
         var state = getState();
         var utmData = getUtmData();

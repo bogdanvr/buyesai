@@ -1,0 +1,820 @@
+--- /dev/null
++++ b/.env.example
+@@ -0,0 +1,15 @@
++DATABASE_URL=postgresql+asyncpg://user:password@localhost/chat
++JWT_SECRET=existing-shared-chat-secret
++OPENAI_API_KEY=
++OPENAI_MODEL=your-existing-model
++BOT_TOKEN=
++TELEGRAM_CHAT_CHANNEL=-1001234567890
++REDIS_URL=redis://127.0.0.1:6379/0
++TELEGRAM_QUEUE_NAME=telegram_history
++TELEGRAM_HISTORY_TTL_SEC=604800
++# Identical secret on Django and FastAPI; never expose it to the browser.
++TELEGRAM_RELAY_SECRET=
++# Optional topic for website forms; absent means the group's general topic.
++TELEGRAM_FORM_THREAD_ID=
++# Keep true for a forum supergroup; false sends chat history to the main chat.
++TELEGRAM_USE_TOPICS=true
+--- /dev/null
++++ b/README.md
+@@ -0,0 +1,87 @@
++# BUYES Chat: Telegram из FastAPI
++
++Заявки: браузер → Django (сохраняет заявку и CRM-лид) → фоновый `forms` →
++`POST https://chat.buyes.pro/api/telegram/forms` → Telegram API с сервера чата.
++История консультанта: FastAPI → Redis → `app.workers.telegram_worker` → Telegram.
++
++## Настройки на сервере чата
++
++Сохранить рабочие DATABASE_URL, JWT_SECRET, OPENAI_API_KEY и OPENAI_MODEL.
++В существующий `/home/bogdan/chat/.env` добавить/проверить:
++
++```dotenv
++BOT_TOKEN=ключ-бота
++TELEGRAM_CHAT_CHANNEL=-100идентификатор-группы
++REDIS_URL=redis://127.0.0.1:6379/0
++TELEGRAM_RELAY_SECRET=общий-секрет-для-сайта-и-fastapi
++TELEGRAM_USE_TOPICS=true
++```
++
++Сгенерировать секрет один раз: `python3 -c 'import secrets; print(secrets.token_urlsafe(48))'`.
++Скопировать его в `TELEGRAM_RELAY_SECRET` на обоих серверах. Этот секрет отличается
++от OPENAI_API_KEY, BOT_TOKEN и JWT_SECRET. Из браузера endpoint не вызывается.
++
++В форумной супергруппе бот должен иметь право отправки и управления темами.
++История каждого диалога идёт в отдельную тему. Заявки сайта идут в общий чат;
++если нужна отдельная существующая тема, задать `TELEGRAM_FORM_THREAD_ID`.
++Для группы без тем установить `TELEGRAM_USE_TOPICS=false`.
++
++При установленном Nginx с `location / { proxy_pass http://127.0.0.1:8001; ... }`
++HTTP endpoint доступен через тот же HTTPS-поддомен, что и WebSocket.
++
++## Запуск
++
++Обновить файлы сервиса и зависимости, перезапустить существующий FastAPI unit:
++
++```bash
++cd /home/bogdan/chat
++env/bin/pip install -r requirements.txt
++```
++
++Имя FastAPI unit взять из существующей установки. Если уже есть systemd-worker
++Telegram, обновить и перезапустить его. Если worker ещё не установлен:
++
++```bash
++sudo install -m 0644 deploy/systemd/buyes-chat-telegram.service /etc/systemd/system/buyes-chat-telegram.service
++sudo systemctl daemon-reload
++sudo systemctl enable --now buyes-chat-telegram.service
++sudo journalctl -u buyes-chat-telegram.service -n 50 --no-pager
++```
++
++Одновременно запускать старую и новую реализации worker не нужно. Новая версия
++защищена арендой Redis от нескольких собственных экземпляров и восстанавливает
++задания из processing после перезапуска. Redis должен сохранять данные между
++рестартами (например, appendonly=yes или подходящая политика persistence).
++
++## Надёжность и диагностика
++
++Повторный POST одной заявки с тем же delivery_id не рассылает завершённое сообщение
++повторно. Часть длинного сообщения, уже подтверждённая Telegram, пропускается при
++повторе. Запись результата хранится семь дней. HTTP-обработчик ограничен 30 секундами;
++Django сохраняет заявку в очереди и повторяет неудачную попытку. При аварии строго
++между приёмом сообщения Telegram и записью прогресса Redis возможен дубль.
++
++История больше не удаляется из очереди до обработки: используется processing,
++повторы и список `<TELEGRAM_QUEUE_NAME>:failed` после 10 неудач. Журнал показывает
++ошибки без URL с токеном. Если Redis недоступен в момент добавления истории,
++`TelegramQueue` пишет ошибку; сами сообщения остаются в БД чата, но автоматического
++восстановления уведомлений из БД пока нет.
++
++`GET /api/telegram/health` защищён тем же Bearer-секретом и показывает состояние
++Redis, worker и размеры очередей. На сервере Django доступна проверка:
++
++```bash
++docker compose exec web python manage.py check_form_telegram
++```
++
++Она не отправляет сообщения. HTTP 401 у relay означает несогласованный общий
++секрет; ошибки `telegram_http_*` относятся к Telegram и его настройкам на этом
++сервере. Секреты и токены не нужно передавать в диагностике.
++
++## Тесты
++
++```bash
++python -m unittest discover -s tests -v
++```
++
++Тесты используют ASGI-клиент и Redis-имитацию; внешних сообщений не отправляют.
+--- /dev/null
++++ b/app/api/routers/telegram_forms.py
+@@ -0,0 +1,72 @@
++import asyncio
++import json
++import logging
++import secrets
++
++import httpx
++from fastapi import APIRouter, Depends, Header, HTTPException
++from pydantic import BaseModel, Field, model_validator
++
++from app.core.config import settings
++from app.services.form_telegram import deliver_form
++from app.services.telegram_queue import TelegramQueue
++from app.services.telegram_service import TelegramError, TelegramService
++
++
++log = logging.getLogger("telegram.forms")
++router = APIRouter(prefix="/api/telegram")
++
++
++def authorize(authorization: str | None = Header(default=None)):
++    secret = settings.telegram_relay_secret.strip()
++    if not secret:
++        raise HTTPException(503, "relay_not_configured")
++    expected = ("Bearer " + secret).encode()
++    if not authorization or not secrets.compare_digest(authorization.encode(), expected):
++        raise HTTPException(401, "unauthorized", headers={"WWW-Authenticate": "Bearer"})
++
++
++class FormNotification(BaseModel):
++    delivery_id: str = Field(min_length=1, max_length=160)
++    form_type: str = Field(min_length=1, max_length=64)
++    payload: dict
++    delivered_chat_ids: list[str] = Field(default_factory=list, max_length=10)
++
++    @model_validator(mode="after")
++    def check_size(self):
++        if len(json.dumps(self.payload, ensure_ascii=False).encode()) > 128 * 1024:
++            raise ValueError("payload_too_large")
++        return self
++
++
++@router.post("/forms", dependencies=[Depends(authorize)])
++async def relay_form(notification: FormNotification):
++    try:
++        return await asyncio.wait_for(deliver_form(**notification.model_dump()), timeout=30.0)
++    except HTTPException:
++        raise
++    except TelegramError as exc:
++        # Return useful diagnostics, never a request URL containing the bot token.
++        raise HTTPException(502, str(exc)) from None
++    except (httpx.RequestError, asyncio.TimeoutError) as exc:
++        raise HTTPException(504, type(exc).__name__) from None
++    except Exception as exc:
++        log.error("Telegram relay failed: %s", type(exc).__name__)
++        raise HTTPException(503, "relay_unavailable") from None
++
++
++@router.get("/health", dependencies=[Depends(authorize)])
++async def relay_health():
++    service = TelegramService()
++    try:
++        redis = await TelegramQueue()._get_redis()
++        await asyncio.wait_for(redis.ping(), timeout=3.0)
++        return {
++            "telegram_configured": service.enabled,
++            "redis_ok": True,
++            "history_worker_online": bool(await redis.exists(settings.telegram_queue_name + ":worker")),
++            "history_pending": await redis.llen(settings.telegram_queue_name),
++            "history_failed": await redis.llen(settings.telegram_queue_name + ":failed"),
++        }
++    except Exception:
++        raise HTTPException(503, "redis_unavailable") from None
+--- a/app/core/config.py
++++ b/app/core/config.py
+@@ -17,6 +17,9 @@
+     redis_url: str | None = Field(default=None, validation_alias="REDIS_URL")
+     telegram_queue_name: str = "telegram_history"
+     telegram_history_ttl_sec: int = 60 * 60 * 24 * 7
++    telegram_relay_secret: str = ""
++    telegram_form_thread_id: int | None = None
++    telegram_use_topics: bool = True
+ 
+     db_pool_size: int = 10
+     db_max_overflow: int = 20
+--- a/app/main.py
++++ b/app/main.py
+@@ -2,6 +2,7 @@
+ from app.core.logging import setup_logging
+ from app.api.routers.health import router as health_router
+ from app.api.routers.ws_chat import router as ws_router
++from app.api.routers.telegram_forms import router as telegram_forms_router
+ 
+ 
+ def create_app() -> FastAPI:
+@@ -10,6 +11,7 @@
+ 
+     app.include_router(health_router)
+     app.include_router(ws_router)
++    app.include_router(telegram_forms_router)
+ 
+     return app
+ 
+--- /dev/null
++++ b/app/services/form_telegram.py
+@@ -0,0 +1,54 @@
++"""Authenticated forms relay; Redis remembers completed message parts."""
++
++import hashlib
++import json
++import secrets
++
++from fastapi import HTTPException
++
++from app.core.config import settings
++from app.services.telegram_queue import TelegramQueue
++from app.services.telegram_service import TelegramService
++
++
++RELEASE_LOCK = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
++
++
++async def deliver_form(*, delivery_id: str, form_type: str, payload: dict, delivered_chat_ids: list[str]):
++    service = TelegramService()
++    if not service.enabled or not settings.redis_url:
++        raise HTTPException(503, "telegram_not_configured")
++    redis = await TelegramQueue()._get_redis()
++    destination = f"{delivery_id}:{service._chat_id}:{settings.telegram_form_thread_id or ''}"
++    key = "telegram_form:" + hashlib.sha256(destination.encode()).hexdigest()
++    fingerprint = hashlib.sha256(json.dumps([form_type, payload], sort_keys=True, ensure_ascii=False).encode()).hexdigest()
++    owner = secrets.token_hex(16)
++    if not await redis.set(key + ":lock", owner, nx=True, ex=45):
++        raise HTTPException(503, "delivery_in_progress")
++    try:
++        progress = await redis.hgetall(key)
++        if progress.get("fingerprint") not in (None, fingerprint):
++            raise HTTPException(409, "delivery_id_conflict")
++        chat_id = service._chat_id
++        result = {"sent": 1, "total": 1, "errors": [], "delivered_chat_ids": [chat_id]}
++        if progress.get("done") == "1":
++            return result
++        await redis.hset(key, mapping={"fingerprint": fingerprint})
++        await redis.expire(key, settings.telegram_history_ttl_sec)
++        text = service.format_form(form_type=form_type, delivery_id=delivery_id, payload=payload)
++        parts = service.split_text(text)
++        start = int(progress.get("next_part", 0))
++        if chat_id not in delivered_chat_ids:
++            for index in range(start, len(parts)):
++                sent = await service.send_message(
++                    text=parts[index],
++                    thread_id=str(settings.telegram_form_thread_id) if settings.telegram_form_thread_id else None,
++                )
++                if not sent:
++                    raise HTTPException(503, "telegram_not_configured")
++                await redis.hset(key, mapping={"next_part": index + 1})
++        await redis.hset(key, mapping={"done": "1"})
++        await redis.expire(key, settings.telegram_history_ttl_sec)
++        return result
++    finally:
++        await redis.eval(RELEASE_LOCK, 1, key + ":lock", owner)
+--- a/app/services/telegram_queue.py
++++ b/app/services/telegram_queue.py
+@@ -1,5 +1,7 @@
++import asyncio
+ import json
+ import logging
++import uuid
+ from typing import Iterable
+ 
+ from redis.asyncio import Redis
+@@ -31,6 +33,7 @@
+             return
+ 
+         payload = {
++            "job_id": str(uuid.uuid4()),
+             "session_id": session_id,
+             "user_sub": user_sub,
+             "messages": list(messages) if messages is not None else None,
+@@ -42,11 +45,17 @@
+ 
+         try:
+             redis = await self._get_redis()
+-            await redis.lpush(self._queue_name, json.dumps(payload, ensure_ascii=False))
++            await asyncio.wait_for(
++                redis.lpush(self._queue_name, json.dumps(payload, ensure_ascii=False)),
++                timeout=3.0,
++            )
+         except Exception:
+             log.exception("telegram queue enqueue failed")
+ 
+     async def _get_redis(self) -> Redis:
+         if self._redis is None:
+-            self._redis = Redis.from_url(self._redis_url, decode_responses=True)
++            self._redis = Redis.from_url(
++                self._redis_url, decode_responses=True,
++                socket_connect_timeout=2.0, socket_timeout=10.0,
++            )
+         return self._redis
+--- a/app/services/telegram_service.py
++++ b/app/services/telegram_service.py
+@@ -1,4 +1,5 @@
+ import logging
++import json
+ from typing import Iterable
+ 
+ import httpx
+@@ -6,6 +7,13 @@
+ from app.core.config import settings
+ 
+ log = logging.getLogger("telegram")
++
++
++class TelegramError(Exception):
++    def __init__(self, status: int, description: str):
++        self.status = status
++        self.description = description
++        super().__init__(f"telegram_http_{status}: {description}")
+ 
+ 
+ class TelegramService:
+@@ -41,7 +49,7 @@
+         result = resp.get("result") or {}
+         return str(result.get("message_thread_id") or "")
+ 
+-    async def send_message(self, *, thread_id: str, text: str) -> bool:
++    async def send_message(self, *, thread_id: str | None = None, text: str) -> bool:
+         if not self.enabled:
+             return False
+ 
+@@ -50,18 +58,51 @@
+             "chat_id": self._chat_id,
+             "text": text,
+             "disable_web_page_preview": True,
+-            "message_thread_id": int(thread_id),
+         }
++        if thread_id:
++            payload["message_thread_id"] = int(thread_id)
+         resp = await self._post(url, payload)
+         return bool(resp and resp.get("ok"))
+ 
+     async def _post(self, url: str, payload: dict) -> dict | None:
+-        async with httpx.AsyncClient(timeout=10.0) as client:
++        async with httpx.AsyncClient(timeout=httpx.Timeout(8.0, connect=3.0)) as client:
+             resp = await client.post(url, json=payload)
+-        if resp.status_code >= 400:
+-            log.warning("telegram request failed: %s %s", resp.status_code, resp.text)
+-            return None
+-        return resp.json()
++        try:
++            data = resp.json()
++        except ValueError:
++            data = {}
++        if resp.status_code >= 400 or not isinstance(data, dict) or data.get("ok") is not True:
++            detail = str(data.get("description") or "invalid_response") if isinstance(data, dict) else "invalid_response"
++            detail = detail.replace(self._token, "[redacted]")[:300]
++            log.warning("telegram request failed: status=%s detail=%s", resp.status_code, detail)
++            raise TelegramError(resp.status_code, detail)
++        return data
++
++    @staticmethod
++    def split_text(text: str, limit: int = 3900) -> list[str]:
++        encoded = text.encode("utf-16-le")
++        parts = []
++        while encoded:
++            end = min(len(encoded), limit * 2)
++            if end < len(encoded) and 0xD800 <= int.from_bytes(encoded[end - 2:end], "little") <= 0xDBFF:
++                end -= 2
++            parts.append(encoded[:end].decode("utf-16-le"))
++            encoded = encoded[end:]
++        return parts or ["Пустое уведомление"]
++
++    @staticmethod
++    def format_form(*, form_type: str, delivery_id: str, payload: dict) -> str:
++        labels = {"name": "Имя", "phone": "Телефон", "email": "Email", "company": "Компания", "message": "Сообщение", "comment": "Комментарий"}
++        priority = ("name", "phone", "email", "company", "company_inn", "message", "comment")
++        lines = ["Новая заявка с сайта", f"Форма: {form_type}", f"Заявка: {delivery_id}"]
++        for key in list(priority) + [key for key in payload if key not in priority]:
++            value = payload.get(key)
++            if value in (None, "", [], {}) or key in {"company_data", "history", "form_submission_id"}:
++                continue
++            if isinstance(value, (list, dict)):
++                value = json.dumps(value, ensure_ascii=False)
++            lines.append(f"{labels.get(key, key)}: {value}")
++        return "\n".join(lines)
+ 
+     @staticmethod
+     def _format_history(*, session_id: str, user_sub: str, messages: Iterable[dict]) -> str:
+--- a/app/workers/telegram_worker.py
++++ b/app/workers/telegram_worker.py
+@@ -1,98 +1,129 @@
+ import asyncio
++import hashlib
+ import json
+ import logging
++import secrets
+ 
+ from redis.asyncio import Redis
+ 
+ from app.core.config import settings
+ from app.core.logging import setup_logging
+-from app.services.telegram_service import TelegramService
++from app.services.form_telegram import RELEASE_LOCK
++from app.services.telegram_service import TelegramError, TelegramService
+ 
+-log = logging.getLogger("telegram.worker")
++log = logging.getLogger('telegram.worker')
++RENEW_LOCK = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('expire', KEYS[1], 90) else return 0 end"
+ 
+ 
+ def _thread_key(session_id: str) -> str:
+-    return f"telegram_thread:{session_id}"
++    return f'telegram_thread:{session_id}'
+ 
+ 
+-async def run() -> None:
++async def deliver_history(redis, service, data):
++    session_id = str(data.get('session_id') or '')
++    if not session_id:
++        raise ValueError('session_id_missing')
++    job_id = str(data.get('job_id') or hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest())
++    progress_key = 'telegram_history_job:' + hashlib.sha256(job_id.encode()).hexdigest()
++    progress = await redis.hgetall(progress_key)
++    if progress.get('done') == '1':
++        return
++    user_sub = str(data.get('user_sub') or '')
++    company, phone = data.get('company'), data.get('phone')
++    if data.get('user_text') or data.get('assistant_text'):
++        # Keep the complete exchange; split long messages instead of dropping history.
++        lines = [f'Session: {session_id}', f'User: {user_sub}']
++        if company:
++            lines.append(f'Company: {company}')
++        if phone:
++            lines.append(f'Phone: {phone}')
++        lines.extend(['', 'U: ' + str(data.get('user_text') or ''), 'A: ' + str(data.get('assistant_text') or '')])
++        text = '\n'.join(lines)
++    else:
++        text = service._format_history(session_id=session_id, user_sub=user_sub, messages=data.get('messages') or [])
++    thread_id = None
++    if settings.telegram_use_topics:
++        thread_id = await redis.get(_thread_key(session_id))
++        if not thread_id:
++            subject = service.build_topic_subject(session_id=session_id, user_sub=user_sub, company=company, phone=phone)
++            thread_id = await service.create_topic(subject=subject)
++            if not thread_id:
++                raise RuntimeError('topic_not_created')
++            await redis.set(_thread_key(session_id), thread_id, ex=settings.telegram_history_ttl_sec)
++    parts = service.split_text(text)
++    for index in range(int(progress.get('next_part', 0)), len(parts)):
++        try:
++            if not await service.send_message(thread_id=thread_id, text=parts[index]):
++                raise RuntimeError('telegram_disabled')
++        except TelegramError as exc:
++            if thread_id and 'thread' in exc.description.lower() and 'not found' in exc.description.lower():
++                await redis.delete(_thread_key(session_id))
++            raise
++        await redis.hset(progress_key, mapping={'next_part': index + 1})
++        await redis.expire(progress_key, settings.telegram_history_ttl_sec)
++    await redis.hset(progress_key, mapping={'done': '1'})
++    await redis.expire(progress_key, settings.telegram_history_ttl_sec)
++
++
++async def process_one(redis, service, *, queue_name):
++    processing = queue_name + ':processing'
++    item = await redis.brpoplpush(queue_name, processing, timeout=5)
++    if not item:
++        return False
++    try:
++        data = json.loads(item)
++        data.setdefault('job_id', hashlib.sha256(item.encode()).hexdigest())
++        await asyncio.wait_for(deliver_history(redis, service, data), timeout=40.0)
++    except Exception as exc:
++        try:
++            data = json.loads(item)
++            data.setdefault('job_id', hashlib.sha256(item.encode()).hexdigest())
++            data['attempts'] = int(data.get('attempts', 0)) + 1
++            target = queue_name if data['attempts'] < 10 else queue_name + ':failed'
++            updated = json.dumps(data, ensure_ascii=False)
++        except (ValueError, TypeError, AttributeError):
++            target, updated = queue_name + ':failed', item
++        # Failed jobs stay recoverable; acknowledge only after requeueing atomically.
++        async with redis.pipeline(transaction=True) as pipe:
++            pipe.lpush(target, updated)
++            pipe.lrem(processing, 1, item)
++            await pipe.execute()
++        log.warning('Telegram job retry/failed: error=%s target=%s', type(exc).__name__, target)
++        await asyncio.sleep(2)
++    else:
++        await redis.lrem(processing, 1, item)
++    return True
++
++
++async def recover_processing(redis, queue_name):
++    while await redis.rpoplpush(queue_name + ':processing', queue_name):
++        pass
++
++
++async def run():
+     setup_logging()
+-
+     if not settings.redis_url:
+-        raise RuntimeError("REDIS_URL is not set")
+-
++        raise RuntimeError('REDIS_URL is not set')
+     service = TelegramService()
+     if not service.enabled:
+-        raise RuntimeError("BOT_TOKEN or TELEGRAM_CHAT_CHANNEL is not set")
+-
+-    redis = Redis.from_url(settings.redis_url, decode_responses=True)
++        raise RuntimeError('BOT_TOKEN or TELEGRAM_CHAT_CHANNEL is not set')
++    redis = Redis.from_url(settings.redis_url, decode_responses=True, socket_connect_timeout=2, socket_timeout=10)
+     queue_name = settings.telegram_queue_name
+-    ttl = settings.telegram_history_ttl_sec
+-
+-    log.info("telegram worker started: queue=%s", queue_name)
+-    while True:
+-        try:
+-            item = await redis.brpop(queue_name, timeout=5)
+-            if not item:
+-                continue
+-            _, payload = item
+-            data = json.loads(payload)
+-            session_id = data.get("session_id", "")
+-            user_sub = data.get("user_sub", "")
+-            company = data.get("company")
+-            phone = data.get("phone")
+-            user_text = (data.get("user_text") or "").strip()
+-            assistant_text = (data.get("assistant_text") or "").strip()
+-            messages = data.get("messages") or []
+-
+-            if user_text or assistant_text:
+-                text = service.format_exchange(
+-                    session_id=session_id,
+-                    user_sub=user_sub,
+-                    company=company,
+-                    phone=phone,
+-                    user_text=user_text,
+-                    assistant_text=assistant_text,
+-                )
+-            else:
+-                text = service._trim_to_limit(
+-                    service._format_history(
+-                        session_id=session_id, user_sub=user_sub, messages=messages
+-                    ),
+-                    service._text_limit,
+-                )
+-
+-            thread_key = _thread_key(session_id)
+-            thread_id = await redis.get(thread_key)
+-            if not thread_id:
+-                subject = service.build_topic_subject(
+-                    session_id=session_id,
+-                    user_sub=user_sub,
+-                    company=company,
+-                    phone=phone,
+-                )
+-                thread_id = await service.create_topic(subject=subject)
+-                if not thread_id:
+-                    continue
+-                await redis.set(thread_key, thread_id, ex=ttl)
+-
+-            sent = await service.send_message(thread_id=thread_id, text=text)
+-            if not sent:
+-                subject = service.build_topic_subject(
+-                    session_id=session_id,
+-                    user_sub=user_sub,
+-                    company=company,
+-                    phone=phone,
+-                )
+-                thread_id = await service.create_topic(subject=subject)
+-                if not thread_id:
+-                    continue
+-                await redis.set(thread_key, thread_id, ex=ttl)
+-                await service.send_message(thread_id=thread_id, text=text)
+-        except Exception:
+-            log.exception("telegram worker failed")
+-            await asyncio.sleep(1)
++    lock_key, owner = queue_name + ':worker', secrets.token_hex(16)
++    try:
++        while not await redis.set(lock_key, owner, nx=True, ex=90):
++            await asyncio.sleep(5)
++        # One active worker owns this queue. Recover work left by a previous crash.
++        await recover_processing(redis, queue_name)
++        log.info('Telegram worker started: queue=%s', queue_name)
++        while True:
++            if not await redis.eval(RENEW_LOCK, 1, lock_key, owner):
++                raise RuntimeError('telegram_worker_lease_lost')
++            await process_one(redis, service, queue_name=queue_name)
++    finally:
++        await redis.eval(RELEASE_LOCK, 1, lock_key, owner)
++        await redis.aclose()
+ 
+ 
+-if __name__ == "__main__":
++if __name__ == '__main__':
+     asyncio.run(run())
+--- /dev/null
++++ b/deploy/systemd/buyes-chat-telegram.service
+@@ -0,0 +1,19 @@
++[Unit]
++Description=BUYES Chat Telegram History Worker
++After=network-online.target
++Wants=network-online.target
++
++[Service]
++Type=simple
++User=bogdan
++Group=bogdan
++WorkingDirectory=/home/bogdan/chat
++EnvironmentFile=/home/bogdan/chat/.env
++Environment=PYTHONUNBUFFERED=1
++ExecStart=/home/bogdan/chat/env/bin/python -m app.workers.telegram_worker
++Restart=always
++RestartSec=5
++TimeoutStopSec=45
++
++[Install]
++WantedBy=multi-user.target
+--- /dev/null
++++ b/tests/test_telegram_relay.py
+@@ -0,0 +1,190 @@
++import hashlib
++import json
++import os
++import unittest
++import uuid
++from collections import defaultdict
++from unittest.mock import AsyncMock, patch
++
++os.environ.update(DATABASE_URL='postgresql+asyncpg://test:test@localhost/test', JWT_SECRET='test', OPENAI_API_KEY='test', OPENAI_MODEL='unchanged', BOT_TOKEN='bot-test', TELEGRAM_CHAT_CHANNEL='-100123', TELEGRAM_RELAY_SECRET='relay-test', REDIS_URL='redis://test')
++
++import httpx
++from fastapi import FastAPI
++from app.api.routers.telegram_forms import router
++from app.core.config import settings
++from app.services.telegram_service import TelegramError, TelegramService
++from app.workers.telegram_worker import deliver_history, process_one, recover_processing
++
++
++class FakeRedis:
++    def __init__(self):
++        self.values, self.hashes, self.lists = {}, defaultdict(dict), defaultdict(list)
++    async def set(self, key, value, nx=False, ex=None):
++        if nx and key in self.values:
++            return False
++        self.values[key] = value
++        return True
++    async def get(self, key): return self.values.get(key)
++    async def exists(self, key): return key in self.values
++    async def delete(self, key): self.values.pop(key, None)
++    async def hgetall(self, key): return dict(self.hashes[key])
++    async def hset(self, key, mapping): self.hashes[key].update({k: str(v) for k, v in mapping.items()})
++    async def expire(self, key, ttl): return True
++    async def eval(self, script, count, key, owner):
++        if self.values.get(key) != owner:
++            return 0
++        if "'del'" in script:
++            self.values.pop(key)
++        return 1
++    async def ping(self): return True
++    async def llen(self, key): return len(self.lists[key])
++    async def lpush(self, key, item): self.lists[key].insert(0, item)
++    async def brpoplpush(self, source, target, timeout):
++        if not self.lists[source]: return None
++        item = self.lists[source].pop()
++        self.lists[target].insert(0, item)
++        return item
++    async def rpoplpush(self, source, target):
++        return await self.brpoplpush(source, target, timeout=0)
++    async def lrem(self, key, count, item):
++        if item in self.lists[key]: self.lists[key].remove(item)
++    def pipeline(self, transaction=True): return FakePipeline(self)
++
++
++class FakePipeline:
++    def __init__(self, redis): self.redis, self.calls = redis, []
++    async def __aenter__(self): return self
++    async def __aexit__(self, *args): pass
++    def __getattr__(self, name):
++        def record(*args): self.calls.append((name, args)); return self
++        return record
++    async def execute(self):
++        for name, args in self.calls: await getattr(self.redis, name)(*args)
++
++
++class RelayTests(unittest.IsolatedAsyncioTestCase):
++    async def asyncSetUp(self):
++        self.redis = FakeRedis()
++        self.redis_patch = patch('app.services.telegram_queue.TelegramQueue._get_redis', AsyncMock(return_value=self.redis))
++        self.redis_patch.start()
++        self.send_patch = patch.object(TelegramService, 'send_message', AsyncMock(return_value=True))
++        self.send = self.send_patch.start()
++        app = FastAPI()
++        app.include_router(router)
++        self.client = httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url='http://test')
++        self.body = {'delivery_id': 'buyes.pro:form:1', 'form_type': 'hero', 'payload': {'phone': '+79990000000', 'message': 'Запрос'}, 'delivered_chat_ids': []}
++        self.headers = {'Authorization': 'Bearer relay-test'}
++    async def asyncTearDown(self):
++        await self.client.aclose()
++        self.send_patch.stop()
++        self.redis_patch.stop()
++    async def post(self): return await self.client.post('/api/telegram/forms', headers=self.headers, json=self.body)
++
++    async def test_requires_service_secret(self):
++        response = await self.client.post('/api/telegram/forms', json=self.body)
++        self.assertEqual(response.status_code, 401)
++        self.send.assert_not_called()
++    async def test_rejects_wrong_secret(self):
++        self.headers['Authorization'] = 'Bearer wrong'
++        self.assertEqual((await self.post()).status_code, 401)
++        self.send.assert_not_called()
++    async def test_delivers_form_and_deduplicates_retry(self):
++        response = await self.post()
++        self.assertEqual(response.status_code, 200)
++        self.assertEqual(response.json()['delivered_chat_ids'], ['-100123'])
++        self.assertIn('+79990000000', self.send.call_args.kwargs['text'])
++        self.assertEqual((await self.post()).status_code, 200)
++        self.send.assert_awaited_once()
++    async def test_delivery_id_cannot_be_reused_with_other_payload(self):
++        await self.post()
++        self.body['payload']['phone'] = '+79990000001'
++        self.assertEqual((await self.post()).status_code, 409)
++        self.send.assert_awaited_once()
++    async def test_resumes_after_last_delivered_part(self):
++        self.body['payload']['message'] = '😀' * 4500
++        self.send.side_effect = [True, TelegramError(503, 'Temporary'), True, True]
++        self.assertEqual((await self.post()).status_code, 502)
++        self.assertEqual((await self.post()).status_code, 200)
++        self.assertEqual(self.send.await_count, 4)
++        for call in self.send.call_args_list:
++            self.assertLessEqual(len(call.kwargs['text'].encode('utf-16-le')) // 2, 3900)
++    async def test_concurrent_delivery_is_retried_without_sending(self):
++        key = 'telegram_form:' + hashlib.sha256((self.body['delivery_id'] + ':-100123:').encode()).hexdigest()
++        await self.redis.set(key + ':lock', 'other', nx=True)
++        self.assertEqual((await self.post()).status_code, 503)
++        self.assertEqual(await self.redis.get(key + ':lock'), 'other')
++        self.send.assert_not_called()
++    async def test_previously_delivered_destination_is_skipped(self):
++        self.body['delivered_chat_ids'] = ['-100123']
++        self.assertEqual((await self.post()).status_code, 200)
++        self.send.assert_not_called()
++    async def test_payload_limit(self):
++        self.body['payload']['message'] = 'x' * (128 * 1024 + 1)
++        self.assertEqual((await self.post()).status_code, 422)
++        self.send.assert_not_called()
++    async def test_health_does_not_send_messages(self):
++        response = await self.client.get('/api/telegram/health', headers=self.headers)
++        self.assertEqual(response.status_code, 200)
++        self.assertTrue(response.json()['redis_ok'])
++        self.assertFalse(response.json()['history_worker_online'])
++        self.send.assert_not_called()
++    async def test_provider_error_redacts_token(self):
++        with patch('app.services.telegram_service.httpx.AsyncClient') as client:
++            response = httpx.Response(401, json={'ok': False, 'description': 'bot-test revoked'})
++            client.return_value.__aenter__.return_value.post = AsyncMock(return_value=response)
++            with self.assertRaises(TelegramError) as error:
++                await TelegramService()._post('https://telegram.invalid', {})
++            self.assertNotIn('bot-test', str(error.exception))
++
++
++class HistoryTests(unittest.IsolatedAsyncioTestCase):
++    async def asyncSetUp(self):
++        self.redis = FakeRedis()
++        self.service = TelegramService()
++        self.data = {'job_id': str(uuid.uuid4()), 'session_id': str(uuid.uuid4()), 'user_sub': 'anon:test', 'user_text': 'Вопрос', 'assistant_text': 'Ответ'}
++        self.topic_patch = patch.object(self.service, 'create_topic', AsyncMock(return_value='42'))
++        self.topic = self.topic_patch.start()
++        self.send_patch = patch.object(self.service, 'send_message', AsyncMock(return_value=True))
++        self.send = self.send_patch.start()
++    async def asyncTearDown(self): self.topic_patch.stop(); self.send_patch.stop()
++    async def test_history_reuses_topic_and_skips_completed_job(self):
++        await deliver_history(self.redis, self.service, self.data)
++        await deliver_history(self.redis, self.service, self.data)
++        self.send.assert_awaited_once()
++        self.topic.assert_awaited_once()
++        self.assertEqual(self.send.call_args.kwargs['thread_id'], '42')
++    async def test_long_history_is_split_without_losing_the_start(self):
++        self.data['assistant_text'] = 'Начало' + '😀' * 6000 + 'Конец'
++        await deliver_history(self.redis, self.service, self.data)
++        text = ''.join(call.kwargs['text'] for call in self.send.call_args_list)
++        self.assertIn(self.data['assistant_text'], text)
++    async def test_worker_retains_failed_job(self):
++        self.send.side_effect = TelegramError(503, 'Temporary')
++        raw = json.dumps(self.data)
++        await self.redis.lpush('test_queue', raw)
++        with self.assertLogs('telegram.worker', level='WARNING'):
++            await process_one(self.redis, self.service, queue_name='test_queue')
++        self.assertEqual(await self.redis.llen('test_queue:processing'), 0)
++        self.assertEqual(await self.redis.llen('test_queue'), 1)
++        self.send.side_effect = None
++        await process_one(self.redis, self.service, queue_name='test_queue')
++        self.assertEqual(await self.redis.llen('test_queue:processing'), 0)
++        self.assertEqual(await self.redis.llen('test_queue'), 0)
++    async def test_worker_preserves_exhausted_job_in_failed_queue(self):
++        self.data['attempts'] = 9
++        self.send.side_effect = TelegramError(403, 'Forbidden')
++        await self.redis.lpush('test_queue', json.dumps(self.data))
++        with self.assertLogs('telegram.worker', level='WARNING'):
++            await process_one(self.redis, self.service, queue_name='test_queue')
++        self.assertEqual(await self.redis.llen('test_queue:failed'), 1)
++        self.assertEqual(await self.redis.llen('test_queue:processing'), 0)
++    async def test_worker_recovers_claimed_job_after_restart(self):
++        await self.redis.lpush('test_queue:processing', json.dumps(self.data))
++        await recover_processing(self.redis, 'test_queue')
++        self.assertEqual(await self.redis.llen('test_queue:processing'), 0)
++        self.assertEqual(await self.redis.llen('test_queue'), 1)
++        await process_one(self.redis, self.service, queue_name='test_queue')
++        self.send.assert_awaited_once()
++
++
++if __name__ == '__main__': unittest.main()

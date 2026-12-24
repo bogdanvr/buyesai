@@ -1,4 +1,5 @@
 from django.contrib import admin
+from django.utils import timezone
 
 from crm.admin.site import crm_admin_site
 from main.models import (
@@ -6,6 +7,7 @@ from main.models import (
     Department,
     FormSubmission,
     Implementation,
+    Improvements,
     WebsiteSession,
     WebsiteSessionEvent,
 )
@@ -44,8 +46,10 @@ class FormSubmissionAdmin(admin.ModelAdmin):
         "telegram_sent",
         "telegram_sent_count",
         "telegram_total_targets",
+        "telegram_pending",
     )
-    list_filter = ("form_type", "created_at", "telegram_sent")
+    list_filter = ("form_type", "created_at", "telegram_sent", "telegram_pending")
+    actions = ("retry_telegram_delivery",)
     search_fields = ("name", "phone", "company", "message")
     readonly_fields = (
         "created_at",
@@ -54,7 +58,18 @@ class FormSubmissionAdmin(admin.ModelAdmin):
         "telegram_sent_count",
         "telegram_total_targets",
         "telegram_errors",
+        "telegram_pending",
+        "telegram_attempts",
+        "telegram_next_attempt_at",
+        "telegram_delivered_chat_ids",
     )
+
+    @admin.action(description="Повторить недоставленные уведомления Telegram")
+    def retry_telegram_delivery(self, request, queryset):
+        count = queryset.filter(telegram_pending=False).exclude(
+            telegram_sent=True, telegram_errors=""
+        ).update(telegram_pending=True, telegram_attempts=0, telegram_next_attempt_at=timezone.now())
+        self.message_user(request, f"Поставлено в очередь: {count}")
 
 
 @admin.register(WebsiteSession)

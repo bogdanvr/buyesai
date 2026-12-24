@@ -5,6 +5,8 @@ from crm.models import Client, CommunicationChannel, Contact
 
 
 class ClientSerializer(serializers.ModelSerializer):
+    open_deals_count = serializers.IntegerField(read_only=True)
+    open_tasks_count = serializers.IntegerField(read_only=True)
     leads_count = serializers.IntegerField(read_only=True)
     deals_count = serializers.IntegerField(read_only=True)
     company_type_label = serializers.CharField(source="get_company_type_display", read_only=True)
@@ -143,6 +145,8 @@ class ClientSerializer(serializers.ModelSerializer):
             "note_draft",
             "events",
             "is_active",
+            "open_deals_count",
+            "open_tasks_count",
             "leads_count",
             "deals_count",
             "created_at",

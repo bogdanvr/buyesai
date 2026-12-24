@@ -1,11 +1,9 @@
-from django.shortcuts import render
 from django.http import JsonResponse
 from django.views.decorators.http import require_GET, require_POST
-from django.views.decorators.csrf import ensure_csrf_cookie
 from django.conf import settings
 from django.views.generic import TemplateView
 from dadata import Dadata
-from main.services import get_client_ip, send_form_to_telegram
+from main.services import get_client_ip
 from main.models import FormSubmission
 from main.tracking import (
     extract_tracking_session_id,
@@ -277,12 +275,6 @@ def _get_tracking_session(request, payload):
     )
 
 
-@ensure_csrf_cookie
-def mainview(request):
-    # request_context = RequestContext(request.get_host)
-    return render(request, "index.html")
-
-
 @require_POST
 def track_website_session_view(request):
     try:
@@ -354,7 +346,7 @@ def dadata_party(request):
 
     token = getattr(settings, "DADATA_KEY", "")
     if not token:
-        return JsonResponse({"suggestions": []}, status=503)
+        return JsonResponse({"suggestions": [], "error": "dadata_not_configured"}, status=503)
 
     try:
         dadata = Dadata(token)
@@ -385,16 +377,17 @@ def dadata_party(request):
                     )
                     if kladr_id:
                         locations_boost = [{"kladr_id": kladr_id}]
-            except ValueError:
+            except Exception:
+                # Location only affects ranking; its failure must not block search.
+                logger.warning("DaData IP location failed; continuing company search", exc_info=True)
                 locations_boost = None
         if locations_boost:
             result = dadata.suggest("party", query, locations_boost=locations_boost)
-            print("r", result)
         else:
             result = dadata.suggest("party", query)
-            print("r", result)
     except Exception:
-        return JsonResponse({"suggestions": []}, status=502)
+        logger.exception("DaData company suggestions failed")
+        return JsonResponse({"suggestions": [], "error": "dadata_unavailable"}, status=502)
 
     suggestions = [_extract_party_suggestion(item) for item in (result or [])]
 
@@ -478,7 +471,9 @@ def sendform_view(request):
         company_inn = (
             str(merged_company_data.get("inn") or lead_payload.get("company_inn") or "").strip()
         )
-        if company_inn:
+        # The website already enriches selected companies via /by-inn/.
+        # Reuse that profile instead of delaying submission with the same call.
+        if company_inn and not isinstance(merged_company_data.get("director"), dict):
             dadata_profile = _find_party_profile_by_inn(
                 inn=company_inn,
                 token=getattr(settings, "DADATA_KEY", ""),
@@ -523,36 +518,20 @@ def sendform_view(request):
             form_submission.id,
         )
 
-    try:
-        telegram_payload = dict(lead_payload)
-        telegram_payload.pop("form_submission_id", None)
-        telegram_result = send_form_to_telegram(form_type=form_type, payload=telegram_payload)
-    except Exception as exc:
-        logger.exception("Unexpected telegram send error for submission_id=%s", form_submission.id)
-        telegram_result = {"sent": 0, "total": 0, "errors": [f"unexpected_error:{type(exc).__name__}:{exc}"]}
-
-    telegram_ok = telegram_result.get("sent", 0) > 0
-    telegram_errors = telegram_result.get("errors") or []
-    form_submission.telegram_sent = telegram_ok
-    form_submission.telegram_sent_count = int(telegram_result.get("sent") or 0)
-    form_submission.telegram_total_targets = int(telegram_result.get("total") or 0)
-    form_submission.telegram_errors = "\n".join(str(item) for item in telegram_errors)
-    form_submission.save(
-        update_fields=[
-            "telegram_sent",
-            "telegram_sent_count",
-            "telegram_total_targets",
-            "telegram_errors",
-        ]
-    )
+    # The accepted submission is durable before the response. A worker delivers
+    # Telegram notifications independently of the visitor's HTTP request.
+    form_submission.payload = dict(lead_payload)
+    form_submission.payload.pop("form_submission_id", None)
+    form_submission.telegram_pending = True
+    form_submission.save(update_fields=["payload", "telegram_pending"])
 
     return JsonResponse(
         {
             "ok": True,
             "id": form_submission.id,
             "crm_lead_id": crm_lead_id,
-            "telegram_sent": telegram_ok,
-            "telegram_result": telegram_result if settings.DEBUG else None,
+            "telegram_sent": False,
+            "telegram_pending": True,
         }
     )
 

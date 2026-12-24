@@ -34,8 +34,8 @@ from integrations.novofon.views import (
 )
 from integrations.soniox.views import SonioxWebhookAPIView
 from crm_communications.public_views import DealDocumentShareDownloadView, DealDocumentShareEventView, DealDocumentSharePageView, DealDocumentSharePreviewView
+from main.pages import public_page
 from main.views import (
-    mainview,
     dadata_party,
     dadata_party_by_inn,
     RobotsTxtView,
@@ -62,7 +62,13 @@ urlpatterns = [
         name="django.contrib.sitemaps.views.sitemap",
     ),
     path("robots.txt", RobotsTxtView.as_view(content_type="text/plain"), name="robots"),
-    path("", mainview, name="main"),
+    path("", public_page, {"page": "index"}, name="main"),
+    path("solutions/", public_page, {"page": "solutions"}, name="solutions"),
+    path("solutions/<slug:slug>/", public_page, {"page": "solution"}, name="solution_detail"),
+    path("cases/", public_page, {"page": "cases"}, name="cases"),
+    path("cases/<slug:slug>/", public_page, {"page": "case"}, name="case_detail"),
+    path("about/", public_page, {"page": "about"}, name="about"),
+    path("contacts/", public_page, {"page": "contacts"}, name="contacts"),
     path("send_form", sendform_view, name="send_form"),
     path("api/site-tracking/session/", track_website_session_view, name="track_website_session"),
     path("api/site-tracking/event/", track_website_event_view, name="track_website_event"),

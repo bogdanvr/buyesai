@@ -1,13 +1,18 @@
-# project/sitemaps.py
-from django.urls import reverse
 from django.contrib.sitemaps import Sitemap
+from django.urls import reverse
+
+from main.catalog import CASES, SOLUTIONS
+
 
 class StaticViewSitemap(Sitemap):
     changefreq = "weekly"
-    priority = 1.0
 
     def items(self):
-        return ["/"]  # главная
+        return [
+            *(reverse(page) for page in ("main", "solutions", "cases", "about", "contacts")),
+            *(reverse("solution_detail", args=[slug]) for slug in SOLUTIONS),
+            *(reverse("case_detail", args=[slug]) for slug in CASES),
+        ]
 
     def location(self, item):
         return item

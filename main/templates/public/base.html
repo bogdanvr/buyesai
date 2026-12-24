@@ -1,0 +1,61 @@
+{% load static contact_tags %}
+
+<!DOCTYPE html>
+<html lang="ru">
+
+<head>
+    <meta charset="UTF-8">
+    <title>{% block title %}BUYES AI — внедрение ИИ для роста бизнеса{% endblock %}</title>
+    <meta name="description" content="{% block description %}Автоматизация продаж, закупок и поддержки. Кейсы внедрения ИИ, расчёт экономии времени и бесплатный аудит процессов от BUYES AI.{% endblock %}">
+    <link rel="canonical" href="https://buyes.pro{{ request.path }}">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#090909">
+    <link rel="preload" href="{% static 'fonts/manrope-cyrillic-wght-normal.woff2' %}" as="font" type="font/woff2" crossorigin>
+    {% if page == 'index' %}<link rel="preload" href="{% static 'img/logo-glass.webp' %}" as="image">{% endif %}
+    <link rel="stylesheet" href="{% static 'css/styles.css' %}?v=20261222-2">
+    <link rel="stylesheet" href="{% static 'css/public.css' %}?v=20261222-1">
+    <link rel="icon" type="image/ico" href="{% static '/img/favicon.ico' %}">
+
+    <!-- Yandex.Metrika counter -->
+    <script type="text/javascript">
+        (function (m, e, t, r, i, k, a) {
+            m[i] = m[i] || function () { (m[i].a = m[i].a || []).push(arguments) };
+            m[i].l = 1 * new Date();
+            for (var j = 0; j < document.scripts.length; j++) { if (document.scripts[j].src === r) { return; } }
+            k = e.createElement(t), a = e.getElementsByTagName(t)[0], k.async = 1, k.src = r, a.parentNode.insertBefore(k, a)
+        })(window, document, 'script', 'https://mc.yandex.ru/metrika/tag.js?id=106808297', 'ym');
+
+        ym(106808297, 'init', { ssr: true, webvisor: true, clickmap: true, ecommerce: "dataLayer", referrer: document.referrer, url: location.href, accurateTrackBounce: true, trackLinks: true });
+    </script>
+    <noscript>
+        <div><img src="https://mc.yandex.ru/watch/106808297" style="position:absolute; left:-9999px;" alt="" /></div>
+    </noscript>
+    <!-- /Yandex.Metrika counter -->
+
+
+
+</head>
+
+<body>
+    {% get_main_contact as main_contact %}
+    <div id="app" v-cloak data-page="{{ page }}" data-topic="{{ topic|default:'' }}">
+        {% include 'public/header.html' %}
+        <main>
+            {% block content %}{% endblock %}
+            {% include 'public/audit.html' %}
+        </main>
+        {% include 'public/footer.html' %}
+        {% include 'public/dialog.html' %}
+    </div> <!-- /#app -->
+
+    {% include 'public/consultant.html' %}
+    <script defer src="{% static '/js/nav.js' %}?v=20261222-2"></script>
+    <script src="{% static 'js/vendor/vue.global.prod.js' %}"></script>
+    <script defer src="{% static '/js/tracker.js' %}?v=20261222-1"></script>
+    <script defer src="{% static 'js/lead-form.js' %}?v=20261222-1"></script>
+    <script defer src="{% static '/js/consultant.js' %}?v=20261222-1"></script>
+    <script defer src="{% static '/js/main.js' %}?v=20261222-1"></script>
+    {% if page == 'index' %}<script defer src="{% static 'js/glass-logo.js' %}?v=20261222-3"></script>{% endif %}
+</body>
+
+</html>

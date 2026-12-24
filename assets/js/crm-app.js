@@ -16,8 +16,8 @@
       tasks: "/api/v1/activities/?type=task&page_size=100",
       touches: "/api/v1/touches/?page_size=100"
     };
-    const FILTERS_STORAGE_KEY = "crm_section_filters";
-    const TASK_POMODORO_STORAGE_KEY = "crm_task_pomodoro_timer";
+    const FILTERS_STORAGE_KEY = "crm_section_filters_" + currentUserId;
+    const TASK_POMODORO_STORAGE_KEY = "crm_task_pomodoro_timer_" + currentUserId;
     const TASK_POMODORO_FOCUS_MS = 25 * 60 * 1000;
     const TASK_POMODORO_BREAK_MS = 5 * 60 * 1000;
     const TIMELINE_FILTER_OPTIONS = [
@@ -101,6 +101,21 @@
       data() {
         return {
           activeSection: "leads",
+          keywordForm: { seed: "", business: "", regions: "", limit: 40, queriesText: "", average_order_value: "", margin_percent: "", conversion_percent: "" },
+          keywordAnalysis: null,
+          keywordHistory: [],
+          keywordHistoryNext: "",
+          keywordHistoryLoaded: false,
+          keywordHistoryBusy: false,
+          keywordDetailBusy: false,
+          keywordBusy: false,
+          keywordError: "",
+          keywordTab: "commercial",
+          keywordDimension: "service",
+          keywordTabs: [
+            { key: "commercial", label: "Коммерческие запросы" }, { key: "clusters", label: "Кластеры и направления" },
+            { key: "niches", label: "Узкие ниши" }, { key: "excluded", label: "Исключённые" }, { key: "negatives", label: "Минус-фразы" }
+          ],
           search: "",
           showModal: false,
           currentUserId,
@@ -109,6 +124,13 @@
           isSectionLazyLoadingReady: false,
           isLoading: false,
           isSaving: false,
+          conversionLead: null, savedStep: null, saveUncertain: false, refreshFailed: false,
+          modalBaseline: "", modalTrigger: null, metaError: "",
+          automationPages: {}, changingStatus: {}, listSearch: {}, scrollPositions: {},
+          dueBucket: "", withoutTasks: false, filterDraft: null,
+          lookupText: "", lookupResults: [], lookupRequest: 0, lookupNext: "", lookupBusy: false,
+          companyDirectory: null, listTimer: null, dueTimer: null, relationError: "", relationToken: 0, relationsLoading: false,
+          cardKey: "", restoreBaseline: null, listNotice: "", unassignedLeads: [],
           showStatusFilter: false,
           showDealCompanyFilter: false,
           showTaskCompanyFilter: false,
@@ -766,14 +788,15 @@
             position: null,
           },
           sidebarItems: [
-            { key: "leads", label: "Лиды", shortLabel: "Лиды", icon: "◎" },
-            { key: "deals", label: "Сделки", shortLabel: "Сделки", icon: "◔" },
-            { key: "contacts", label: "Контакты", shortLabel: "Контакты", icon: "◉" },
-            { key: "companies", label: "Компании", shortLabel: "Компании", icon: "▣" },
-            { key: "communications", label: "Коммуникации", shortLabel: "Связь", icon: "✉" },
-            { key: "tasks", label: "Задачи", shortLabel: "Задачи", icon: "✓" },
-            { key: "touches", label: "Касания", shortLabel: "Касания", icon: "◌" },
-            { key: "telephony", label: "Телефония", shortLabel: "Телефония", icon: "☎" }
+            { key: "leads", label: "Лиды", group: "Продажи" },
+            { key: "deals", label: "Сделки" },
+            { key: "tasks", label: "Задачи" },
+            { key: "companies", label: "Компании", group: "Клиенты" },
+            { key: "contacts", label: "Контакты" },
+            { key: "touches", label: "Касания" },
+            { key: "communications", label: "Коммуникации" },
+            { key: "telephony", label: "Телефония", group: "Инструменты" },
+            { key: "semantics", label: "Семантика" },
           ],
           datasets: {
             leads: [],
@@ -798,11 +821,48 @@
         };
       },
       computed: {
+        isKeywordSection() {
+          return this.activeSection === "semantics";
+        },
+        keywordRows() {
+          const rows = this.keywordAnalysis?.result?.[this.keywordTab] || [];
+          const query = this.search.trim().toLocaleLowerCase();
+          return query ? rows.filter((row) => [row.phrase, row.service, row.industry, row.need].some((value) => String(value || "").toLocaleLowerCase().includes(query))) : rows;
+        },
         isCommunicationsSection() {
           return this.activeSection === "communications";
         },
         isTelephonySection() {
           return this.activeSection === "telephony";
+        },
+        searchHint() {
+          return ({
+            leads: "Лид, компания, телефон или email",
+            deals: "Название сделки, компания или этап",
+            tasks: "Задача, компания или сделка",
+            contacts: "Имя, компания, телефон или email",
+            companies: "Название, ИНН или телефон",
+            touches: "Итог, компания или сделка",
+            communications: "Компания, ИНН или телефон",
+            semantics: "Поиск в таблице запросов",
+          })[this.activeSection] || "Поиск";
+        },
+        summaryTabs() {
+          if (this.activeSection === "companies") {
+            return [
+              {key: "", label: "Все", count: this.companyStats.totalCount},
+              {key: "active", label: "Активные", count: this.companyStats.activeCount},
+              {key: "in_progress", label: "В работе", count: this.companyStats.inProgressCount},
+            ];
+          }
+          if (!["leads", "deals", "tasks"].includes(this.activeSection)) return [];
+          const totals = this.stats;
+          return [
+            {key: "", label: "Все", count: totals.totalCount, amount: totals.totalAmountRub},
+            {key: "new", label: "Новые", count: totals.newCount, amount: totals.newAmountRub},
+            {key: "progress", label: "В работе", count: totals.inProgressCount, amount: totals.inProgressAmountRub},
+            {key: "done", label: "Завершено", count: totals.doneCount, amount: totals.doneAmountRub},
+          ];
         },
         currentSectionTitle() {
           const titles = {
@@ -813,7 +873,8 @@
             communications: "Коммуникации",
             tasks: "Все задачи",
             touches: "Все касания",
-            telephony: "Телефония Novofon"
+            telephony: "Телефония Novofon",
+            semantics: "Семантика и коммерческие ниши"
           };
           return titles[this.activeSection] || "CRM";
         },
@@ -829,35 +890,6 @@
             telephony: "настройку"
           };
           return labels[this.activeSection] || "элемент";
-        },
-        createModalSubtitle() {
-          if (this.editingLeadId && this.activeSection === "leads") {
-            return "Редактирование лида";
-          }
-          if (this.editingDealId && this.activeSection === "deals") {
-            return "Редактирование сделки";
-          }
-          if (this.editingContactId && this.activeSection === "contacts") {
-            return "Редактирование контакта";
-          }
-          if (this.editingCompanyId && this.activeSection === "companies") {
-            return "Редактирование компании";
-          }
-          if (this.editingTaskId && this.activeSection === "tasks") {
-            return "Редактирование задачи";
-          }
-          if (this.editingTouchId && this.activeSection === "touches") {
-            return "Редактирование касания";
-          }
-          const titles = {
-            leads: "Создание лида",
-            deals: "Создание сделки",
-            contacts: "Создание контакта",
-            companies: "Создание компании",
-            tasks: "Создание задачи",
-            touches: "Создание касания"
-          };
-          return titles[this.activeSection] || "Создание элемента";
         },
         modalTitle() {
           if (this.editingLeadId && this.activeSection === "leads") {
@@ -1407,7 +1439,7 @@
               messageDraftText: existingItem.messageDraftText || item.messageDraftText || "",
             };
           });
-          const unassignedLeadNotifications = (this.datasets.leads || [])
+          const unassignedLeadNotifications = this.unassignedLeads
             .filter((lead) => {
               if (!lead || this.toIntOrNull(lead.assignedToId)) {
                 return false;
@@ -2215,7 +2247,7 @@
           if (this.isTelephonySection || this.isCommunicationsSection) {
             return [];
           }
-          return this.datasets[this.activeSection] || [];
+          return this.activeSectionCollectionState.rows || [];
         },
         activeSectionCollectionState() {
           return this.sectionCollectionState?.[this.activeSection] || { loaded: false, next: "", isLoadingMore: false };
@@ -2239,7 +2271,7 @@
           const status = String(this.telephonySettings.lastConnectionStatus || "").trim().toLowerCase();
           if (status === "ok") return "border-emerald-400/30 bg-emerald-400/10 text-emerald-200";
           if (status === "error") return "border-red-400/30 bg-red-400/10 text-red-200";
-          return "border-crm-border bg-[#123753] text-crm-text";
+          return "border-crm-border bg-crm-panelSoft text-crm-text";
         },
         telephonyActiveMappingsCount() {
           return (this.telephonySettings.mappings || []).filter((item) => item.isActive).length;
@@ -2432,32 +2464,39 @@
           }
           return rows;
         },
-        filteredItemsBase() {
-          return this.buildFilteredItemsBase();
-        },
-        filteredItemsForStats() {
-          return this.buildFilteredItemsBase({ ignoreStatusFilters: true });
-        },
         activeStatsQuickFilter() {
-          const section = String(this.activeSection || "").trim();
-          return String(this.statsQuickFilterBySection?.[section] || "").trim();
+          return this.statsQuickFilterBySection[this.activeSection] || "";
         },
-        filteredItems() {
-          const quickFilter = this.activeStatsQuickFilter;
-          if (!quickFilter) {
-            return this.filteredItemsBase;
-          }
-          return this.filteredItemsBase.filter((item) => this.itemMatchesStatsQuickFilter(item, quickFilter));
+        filterConflict() {
+          const draft = this.filterDraft;
+          if (!draft?.deal || !draft.companies.length || !["tasks","touches"].includes(this.activeSection)) return false;
+          const deal = this.datasets.deals.find(item => String(item.id) === String(draft.deal));
+          return !!deal && !draft.companies.includes(String(deal.clientId));
         },
+        currentQuery() {
+          const section = this.activeSection;
+          if (!SECTION_ENDPOINTS[section]) return "";
+          const params = { q: this.search, status_label: this.selectedStatusFilters, quick: this.activeStatsQuickFilter };
+          if (section === "tasks") Object.assign(params, {
+            due_bucket: this.dueBucket, task_category: this.selectedTaskCategoryFilters,
+            client: this.selectedTaskCompanyFilters, deal: this.taskDealFilterId,
+          });
+          if (section === "touches") Object.assign(params, { client: this.selectedTouchCompanyFilters, deal: this.touchDealFilterId });
+          if (section === "deals") Object.assign(params, { client: this.dealCompanyFilterId, without_tasks: this.withoutTasks || "" });
+          return window.CrmCollections.url(SECTION_ENDPOINTS[section], params);
+        },
+        filteredItems() { return this.currentItems; },
+        filteredItemsForStats() { return this.currentItems; },
         statusFilterOptions() {
-          const labels = new Set(
-            (this.currentItems || [])
-              .map((item) => item.statusLabel)
-              .filter(Boolean)
-          );
-          return Array.from(labels)
-            .sort((a, b) => String(a).localeCompare(String(b), "ru"))
-            .map((label) => ({ value: label, label }));
+          const labels = {
+            tasks: TASK_STATUS_OPTIONS.map(x => x.label),
+            leads: this.metaOptions.leadStatuses.map(x => x.name),
+            deals: [...this.metaOptions.dealStages.map(x => x.name), "Выиграна"],
+            touches: ["Входящее", "Исходящее"], companies: ["Активный", "Неактивный"],
+            contacts: ["Основной", "Активный"],
+          };
+          return [...new Set([...(labels[this.activeSection] || []), ...this.selectedStatusFilters])]
+            .map(label => ({ label, value: label }));
         },
         dealCompanyFilterOptions() {
           if (this.activeSection !== "deals") {
@@ -2591,18 +2630,19 @@
           ));
         },
         stats() {
+          const totals = this.activeSectionCollectionState.stats || {};
           const items = this.filteredItemsForStats;
           const newItems = items.filter((item) => this.getItemStatusBucket(item) === "new");
           const inProgressItems = items.filter((item) => this.getItemStatusBucket(item) === "progress");
           const doneItems = items.filter((item) => this.getItemStatusBucket(item) === "done");
           return {
-            totalCount: items.length,
+            totalCount: totals.total ?? items.length,
             totalAmountRub: this.sumItemsAmountRub(items),
-            newCount: newItems.length,
+            newCount: totals.new ?? newItems.length,
             newAmountRub: this.sumItemsAmountRub(newItems),
-            inProgressCount: inProgressItems.length,
+            inProgressCount: totals.progress ?? inProgressItems.length,
             inProgressAmountRub: this.sumItemsAmountRub(inProgressItems),
-            doneCount: doneItems.length,
+            doneCount: totals.done ?? doneItems.length,
             doneAmountRub: this.sumItemsAmountRub(doneItems)
           };
         },
@@ -2615,6 +2655,8 @@
             };
           }
 
+          const totals = this.activeSectionCollectionState.stats;
+          if (totals) return {totalCount: totals.total, activeCount: totals.active, inProgressCount: totals.in_progress};
           const companies = this.filteredItemsForStats;
           return {
             totalCount: companies.length,
@@ -2623,7 +2665,7 @@
           };
         },
         showStatsAmount() {
-          return this.activeSection === "leads" || this.activeSection === "deals";
+          return !this.activeSectionCollectionState.next && !this.activeStatsQuickFilter && !this.selectedStatusFilters.length && ["leads", "deals"].includes(this.activeSection);
         },
         taskFormRemainingLabel() {
           return this.formatTaskRemainingLabel(this.forms.tasks.dueAt, this.forms.tasks.status);
@@ -2639,8 +2681,27 @@
         }
       },
       watch: {
+        currentQuery(next, previous) {
+          if (!next || next === previous || !this.isSectionLazyLoadingReady) return;
+          const previousQuery = new URLSearchParams(previous?.split("?")[1]).get("q") || "";
+          this.scheduleList(this.search && previousQuery !== this.search.trim() ? 300 : 0);
+        },
         showModal(nextValue) {
-          if (!nextValue) return;
+          if (nextValue && this.activeSection === "touches") this.loadTouchContactsForSelectedCompany();
+          if (!nextValue) {
+            this.cardKey = "";
+            this.modalTrigger?.focus?.();
+            if (this.activeSectionCollectionState.stale && !this.activeSectionCollectionState.loading) {
+              this.scheduleList();
+            }
+            this.modalTrigger = null;
+            this.modalBaseline = "";
+            this.savedStep = null;
+            this.saveUncertain = false;
+            return;
+          }
+          this.modalTrigger = document.activeElement;
+          this.prepareCard();
           const target = this.resolveActivePhoneCallHistoryTarget();
           if (!target) return;
           this.ensurePhoneCallHistoryLoaded(target.entityType, target.entityId).catch(() => {});
@@ -2650,15 +2711,13 @@
           this.syncStatsQuickFilterForSection(previousValue);
           this.applyStatusFiltersForSection(nextValue);
           this.applyStatsQuickFilterForSection(nextValue);
-          if (
-            this.isSectionLazyLoadingReady
-            && nextValue
-            && !this.isTelephonySection
-            && !this.isCommunicationsSection
-            && !this.sectionCollectionState?.[nextValue]?.loaded
-            && !this.isLoading
-          ) {
-            this.reloadActiveSection();
+          this.$nextTick(() => document.querySelector(".crm-rail [aria-current]")?.scrollIntoView({block:"nearest", inline:"nearest"}));
+          this.listSearch[previousValue] = this.search;
+          this.search = this.listSearch[nextValue] || "";
+          if (this.showModal) this.prepareCard();
+          this.listNotice = "";
+          if (this.isSectionLazyLoadingReady && nextValue === "semantics" && !this.keywordHistoryLoaded) {
+            this.loadKeywordHistory();
           }
           if (this.isSectionLazyLoadingReady && this.sectionUsesAutomationData(nextValue)) {
             this.ensureAutomationDataLoaded().catch(() => {});
@@ -2700,13 +2759,14 @@
         },
         "forms.tasks.companyId": {
           handler() {
+            if (this.cardKey.startsWith("tasks/") && this.showModal) this.loadRelations("tasks");
             const selectedDealId = this.toIntOrNull(this.forms.tasks.dealId);
             if (selectedDealId) {
               const dealStillAvailable = this.filteredTaskDealOptions.some(
                 (deal) => String(deal.id) === String(selectedDealId)
               );
               if (!dealStillAvailable) {
-                this.forms.tasks.dealId = null;
+                if (this.cardKey.startsWith("tasks/")) this.forms.tasks.dealId = null;
               }
             }
             if (this.activeSection === "tasks" && this.showModal) {
@@ -2716,15 +2776,15 @@
         },
         "forms.touches.companyId": {
           handler() {
+            if (this.cardKey.startsWith("touches/") && this.showModal) this.loadRelations("touches");
             const companyId = this.toIntOrNull(this.forms.touches.companyId);
             const selectedContactId = this.toIntOrNull(this.forms.touches.contactId);
-            if (!selectedContactId) {
-            } else {
+            if (selectedContactId) {
               const contactStillAvailable = this.touchContactOptions.some(
                 (contact) => String(contact.id) === String(selectedContactId)
               );
               if (!contactStillAvailable) {
-                this.forms.touches.contactId = null;
+                if (this.cardKey.startsWith("touches/")) this.forms.touches.contactId = null;
               }
             }
             if (!this.toIntOrNull(this.editingTouchId) && companyId && !this.toIntOrNull(this.forms.touches.contactId)) {
@@ -2737,7 +2797,7 @@
                 (lead) => String(lead.id) === String(selectedLeadId)
               );
               if (!leadStillAvailable) {
-                this.forms.touches.leadId = null;
+                if (this.cardKey.startsWith("touches/")) this.forms.touches.leadId = null;
               }
             }
 
@@ -2747,7 +2807,7 @@
                 (deal) => String(deal.id) === String(selectedDealId)
               );
               if (!dealStillAvailable) {
-                this.forms.touches.dealId = null;
+                if (this.cardKey.startsWith("touches/")) this.forms.touches.dealId = null;
               }
             }
 
@@ -2757,7 +2817,7 @@
                 (task) => String(task.id) === String(selectedTaskId)
               );
               if (!taskStillAvailable) {
-                this.forms.touches.taskId = null;
+                if (this.cardKey.startsWith("touches/")) this.forms.touches.taskId = null;
               }
             }
             if (this.activeSection === "touches" && this.showModal) {
@@ -2777,12 +2837,6 @@
             this.applyTouchOwnerFromContext();
           }
         },
-        showModal(value) {
-          if (!value || this.activeSection !== "touches") {
-            return;
-          }
-          this.loadTouchContactsForSelectedCompany();
-        },
         "forms.touches.dealId": {
           handler() {
             const selectedTaskId = this.toIntOrNull(this.forms.touches.taskId);
@@ -2791,7 +2845,7 @@
                 (task) => String(task.id) === String(selectedTaskId)
               );
               if (!taskStillAvailable) {
-                this.forms.touches.taskId = null;
+                if (this.cardKey.startsWith("touches/")) this.forms.touches.taskId = null;
               }
             }
             if (this.activeSection === "touches" && this.showModal) {
@@ -2908,85 +2962,90 @@
         }
       },
       methods: {
-        buildFilteredItemsBase({ ignoreStatusFilters = false } = {}) {
-          if (this.isTelephonySection || this.isCommunicationsSection) {
-            return [];
+        scheduleList(delay = 0) {
+          window.clearTimeout(this.listTimer);
+          if (!this.currentQuery || !this.isSectionLazyLoadingReady) return;
+          const section = this.activeSection;
+          this.listTimer = window.setTimeout(() => {
+            if (section !== this.activeSection) return;
+            this.loadSection(section, { cached: true }).catch(() => {});
+          }, delay);
+        },
+        resetList() {
+          this.search = "";
+          this.selectedStatusFilters = [];
+          this.setStatsQuickFilter("");
+          if (this.activeSection === "tasks") {
+            this.selectedTaskCategoryFilters = [];
+            this.selectedTaskCompanyFilters = [];
+            this.dueBucket = "";
+            this.clearTaskDealFilter();
+          } else if (this.activeSection === "touches") {
+            this.selectedTouchCompanyFilters = [];
+            this.clearTouchDealFilter();
+          } else if (this.activeSection === "deals") {
+            this.withoutTasks = false;
+            this.clearDealCompanyFilter();
           }
-          const q = this.search.trim().toLowerCase();
-          const filtered = this.currentItems.filter((item) => {
-            const matchesDealFilter =
-              (
-                this.activeSection !== "deals" ||
-                !this.dealCompanyFilterId ||
-                String(item.clientId || "") === String(this.dealCompanyFilterId)
-              ) && (
-                this.activeSection !== "tasks" ||
-                !this.taskDealFilterId ||
-                String(item.dealId || "") === String(this.taskDealFilterId)
-              ) && (
-                this.activeSection !== "touches" ||
-                !this.touchDealFilterId ||
-                String(item.dealId || "") === String(this.touchDealFilterId)
-              );
-            const matchesCompanyFilter =
-              (
-                this.activeSection !== "tasks"
-                || !this.selectedTaskCompanyFilters.length
-                || this.selectedTaskCompanyFilters.includes(String(item.clientId || ""))
-              ) && (
-                this.activeSection !== "touches"
-                || !this.selectedTouchCompanyFilters.length
-                || this.selectedTouchCompanyFilters.includes(String(item.clientId || ""))
-              );
-            const matchesTaskCategoryFilter =
-              this.activeSection !== "tasks"
-              || !this.selectedTaskCategoryFilters.length
-              || this.selectedTaskCategoryFilters.includes(String(item.taskTypeCategoryId || ""));
-            const matchesSearch = !q || [item.name, item.company, item.deal, item.phone, item.email, item.statusLabel]
-              .filter(Boolean)
-              .some((value) => String(value).toLowerCase().includes(q));
-            const matchesStatus =
-              ignoreStatusFilters
-              || !this.selectedStatusFilters.length ||
-              this.selectedStatusFilters.includes(item.statusLabel);
-            return matchesDealFilter && matchesCompanyFilter && matchesTaskCategoryFilter && matchesSearch && matchesStatus;
-          });
-          const ordered = filtered.map((item, index) => ({ item, index }));
-          ordered.sort((left, right) => {
-            const leftTop = this.isTopPriorityItem(left.item);
-            const rightTop = this.isTopPriorityItem(right.item);
-            if (leftTop !== rightTop) {
-              return leftTop ? -1 : 1;
-            }
-
-            const leftRank = this.getSortRank(left.item);
-            const rightRank = this.getSortRank(right.item);
-            if (leftRank !== rightRank) {
-              return leftRank - rightRank;
-            }
-
-            if (this.activeSection === "deals") {
-              const leftOpenTasks = this.countDealOpenTasks(left.item?.id);
-              const rightOpenTasks = this.countDealOpenTasks(right.item?.id);
-              if (leftOpenTasks !== rightOpenTasks) {
-                return rightOpenTasks - leftOpenTasks;
-              }
-              const leftCloseTs = this.parseDealCloseDate(left.item?.closeDate)?.getTime() ?? Number.MAX_SAFE_INTEGER;
-              const rightCloseTs = this.parseDealCloseDate(right.item?.closeDate)?.getTime() ?? Number.MAX_SAFE_INTEGER;
-              if (leftCloseTs !== rightCloseTs) {
-                return leftCloseTs - rightCloseTs;
-              }
-            }
-
-            if (this.activeSection === "tasks" && leftRank === 0 && rightRank === 0) {
-              const taskOrder = this.compareActiveTasksByDueAt(left.item, right.item);
-              if (taskOrder !== 0) {
-                return taskOrder;
-              }
-            }
-            return left.index - right.index;
-          });
-          return ordered.map((entry) => entry.item);
+          this.persistFilters();
+        },
+        openFilters() {
+          const tasks = this.activeSection === "tasks";
+          this.filterDraft = {
+            statuses: [...this.selectedStatusFilters],
+            companies: [...(tasks ? this.selectedTaskCompanyFilters : this.selectedTouchCompanyFilters)],
+            company: this.dealCompanyFilterId || "",
+            deal: (tasks ? this.taskDealFilterId : this.touchDealFilterId) || "",
+            categories: [...this.selectedTaskCategoryFilters], due: this.dueBucket,
+          };
+          this.lookupText = "";
+          this.lookupResults = [];
+          this.relationError = "";
+          if (["tasks", "deals", "touches"].includes(this.activeSection)) this.lookupCompanies();
+          if (["tasks", "touches"].includes(this.activeSection)) {
+            this.allPages(SECTION_ENDPOINTS.deals).then(data => this.cacheRows("deals", this.mapSectionRecords("deals", data)))
+              .catch(error => { this.relationError = error.message; });
+          }
+          this.$nextTick(() => this.$refs.filters?.showModal());
+        },
+        async lookupCompanies(append = false) {
+          if (append && (!this.lookupNext || this.lookupBusy)) return;
+          this.lookupBusy = true;
+          const token = ++this.lookupRequest;
+          try {
+            const rows = await this.apiRequest(append ? this.lookupNext : "/api/v1/clients/?page_size=100&q=" + encodeURIComponent(this.lookupText));
+            if (token !== this.lookupRequest) return;
+            this.lookupNext = rows.next || "";
+            this.lookupResults = this.mergeSectionRecords(append ? this.lookupResults : [],
+              this.mapSectionRecords("companies", this.normalizePaginatedResponse(rows)));
+            this.cacheRows("companies", this.lookupResults);
+          } catch (error) {
+            if (token === this.lookupRequest) this.relationError = error.message;
+          } finally {
+            if (token === this.lookupRequest) this.lookupBusy = false;
+          }
+        },
+        applyFilters() {
+          const d = this.filterDraft;
+          if (d.reset) this.resetList();
+          if (d.statuses.length) this.setStatsQuickFilter("");
+          this.selectedStatusFilters = d.statuses;
+          if (this.activeSection === "tasks") {
+            this.selectedTaskCompanyFilters = d.companies;
+            this.selectedTaskCategoryFilters = d.categories;
+            this.taskDealFilterId = d.deal;
+            this.taskDealFilterLabel = "";
+            this.dueBucket = d.due;
+          } else if (this.activeSection === "touches") {
+            this.selectedTouchCompanyFilters = d.companies;
+            this.touchDealFilterId = d.deal;
+            this.touchDealFilterLabel = "";
+          } else if (this.activeSection === "deals") {
+            this.dealCompanyFilterId = d.company;
+            this.dealCompanyFilterLabel = "";
+          }
+          this.persistFilters();
+          this.$refs.filters.close();
         },
         getCsrfToken() {
           const cookie = document.cookie || "";
@@ -3192,7 +3251,7 @@
           if (status === "queued") return "border-amber-400/30 bg-amber-400/10 text-amber-200";
           if (status === "processing" && event.isStaleProcessing) return "border-orange-400/30 bg-orange-400/10 text-orange-200";
           if (status === "processing") return "border-sky-400/30 bg-sky-400/10 text-sky-200";
-          return "border-crm-border bg-[#12324e] text-crm-text";
+          return "border-crm-border bg-crm-panelSoft text-crm-text";
         },
         async loadTelephonyHealth() {
           this.isTelephonyHealthLoading = true;
@@ -3227,7 +3286,7 @@
         readSeenIncomingCallPopupMap() {
           if (typeof window === "undefined") return {};
           try {
-            const raw = window.localStorage.getItem(this.incomingCallPopupStorageKey());
+            const raw = window.CrmCollections.storage.getItem(this.incomingCallPopupStorageKey());
             const parsed = raw ? JSON.parse(raw) : {};
             const cutoff = Date.now() - (6 * 60 * 60 * 1000);
             const normalized = {};
@@ -3237,7 +3296,7 @@
                 normalized[key] = numericValue;
               }
             });
-            window.localStorage.setItem(this.incomingCallPopupStorageKey(), JSON.stringify(normalized));
+            window.CrmCollections.storage.setItem(this.incomingCallPopupStorageKey(), JSON.stringify(normalized));
             return normalized;
           } catch (_) {
             return {};
@@ -3249,7 +3308,7 @@
           const seenMap = this.readSeenIncomingCallPopupMap();
           seenMap[popupKey] = Date.now();
           try {
-            window.localStorage.setItem(this.incomingCallPopupStorageKey(), JSON.stringify(seenMap));
+            window.CrmCollections.storage.setItem(this.incomingCallPopupStorageKey(), JSON.stringify(seenMap));
           } catch (_) {}
         },
         hasSeenIncomingCallPopup(call = {}) {
@@ -3308,22 +3367,22 @@
             return;
           }
           if (targetEntityType === "deal") {
-            this.setSection("deals");
+            if (this.setSection("deals") === false) return;
             this.openDealEditorById(targetEntityId);
             return;
           }
           if (targetEntityType === "lead") {
-            this.setSection("leads");
+            if (this.setSection("leads") === false) return;
             this.openLeadEditorById(targetEntityId);
             return;
           }
           if (targetEntityType === "contact") {
-            this.setSection("contacts");
+            if (this.setSection("contacts") === false) return;
             this.openContactEditorById(targetEntityId);
             return;
           }
           if (targetEntityType === "company") {
-            this.setSection("companies");
+            if (this.setSection("companies") === false) return;
             this.openCompanyEditorById(targetEntityId);
           }
         },
@@ -3423,6 +3482,7 @@
             project: String(payload.project || "").trim(),
             isActive: payload.is_active !== false,
             useForTouchAnalysis: !!payload.use_for_touch_analysis,
+            useForKeywordAnalysis: !!payload.use_for_keyword_analysis,
             priority: Math.max(1, Number(payload.priority || 100)),
             hasApiKey: !!payload.has_api_key,
             apiKeyMasked: String(payload.api_key_masked || "").trim(),
@@ -3462,6 +3522,7 @@
             project: String(provider.project || "").trim(),
             is_active: provider.isActive !== false,
             use_for_touch_analysis: !!provider.useForTouchAnalysis,
+            use_for_keyword_analysis: !!provider.useForKeywordAnalysis,
             priority: Math.max(1, Number(provider.priority || 100)),
           };
           const apiKey = String(provider.apiKey || "").trim();
@@ -3959,7 +4020,7 @@
           const isActive = String(state?.currentFilter || "all") === String(filterValue || "all");
           return isActive
             ? "border-crm-accent bg-crm-accent/15 text-white"
-            : "border-crm-border bg-[#123753] text-crm-muted hover:border-crm-accent/70 hover:text-white";
+            : "border-crm-border bg-crm-panelSoft text-crm-muted hover:border-crm-accent/70 hover:text-white";
         },
         timelineFilterButtonClass(section, filterValue) {
           const normalizedSection = String(section || "").trim();
@@ -3968,7 +4029,7 @@
           const isActive = selected.includes(normalizedValue);
           return isActive
             ? "border-crm-accent bg-crm-accent/15 text-white"
-            : "border-crm-border bg-[#123753] text-crm-muted hover:border-crm-accent/70 hover:text-white";
+            : "border-crm-border bg-crm-panelSoft text-crm-muted hover:border-crm-accent/70 hover:text-white";
         },
         toggleTimelineFilter(section, filterValue) {
           const normalizedSection = String(section || "").trim();
@@ -4051,7 +4112,7 @@
           if (normalized === "ringing") {
             return "border-amber-400/30 bg-amber-400/10 text-amber-200";
           }
-          return "border-crm-border bg-[#123753] text-white";
+          return "border-crm-border bg-crm-panelSoft text-white";
         },
         phoneCallTranscriptionStatusLabel(status) {
           const normalized = String(status || "").trim();
@@ -4072,7 +4133,7 @@
           if (normalized === "queued" || normalized === "processing") {
             return "border-amber-400/30 bg-amber-400/10 text-amber-200";
           }
-          return "border-crm-border bg-[#123753] text-white";
+          return "border-crm-border bg-crm-panelSoft text-white";
         },
         phoneCallHasTranscription(call) {
           return !!(
@@ -4396,6 +4457,9 @@
         },
         leadHistoryEventLabel(item) {
           const eventCode = String((item && item.event) || "").trim();
+          if (["case_viewed", "solution_viewed", "form_started"].includes(eventCode)) {
+            return [this.trackingEventLabel(eventCode), item.label].filter(Boolean).join(" — ");
+          }
           if (eventCode === "page_view") return "Просмотр страницы";
           if (eventCode === "chat_opened") return "Открытие чата";
           if (eventCode === "first_message_sent") return "Первое сообщение";
@@ -4432,6 +4496,9 @@
         trackingEventLabel(value) {
           const labels = {
             page_view: "Просмотр страницы",
+            case_viewed: "Просмотр кейса",
+            solution_viewed: "Просмотр решения",
+            form_started: "Начало заполнения формы",
             chat_opened: "Открытие чата",
             first_message_sent: "Первое сообщение",
             form_submitted: "Отправка формы",
@@ -4634,7 +4701,7 @@
           if (priority === "medium") {
             return "border-sky-400/30 bg-sky-400/10";
           }
-          return "border-crm-border/80 bg-[#0f2f4a]";
+          return "border-crm-border/80 bg-crm-field";
         },
         dealEventTypeLabel(eventItem) {
           const eventType = String(eventItem?.renderType || eventItem?.eventType || "").trim();
@@ -4691,6 +4758,9 @@
         leadEventPathLabel(item) {
           if (!item || typeof item !== "object") return "";
           const eventCode = String(item.event || "").trim();
+          if (["case_viewed", "solution_viewed", "form_started"].includes(eventCode)) {
+            return this.leadHistoryEventLabel(item);
+          }
           if (eventCode === "chat_opened") {
             return "клик по чату";
           }
@@ -4766,9 +4836,9 @@
           try {
             const requests = [];
             if (dealId) {
-              requests.push(this.apiRequest(`/api/v1/activities/?type=task&deal=${dealId}&is_done=false&page_size=200`));
+              requests.push(this.allPages(`/api/v1/activities/?type=task&deal=${dealId}&is_done=false&page_size=200`));
             } else if (companyId) {
-              requests.push(this.apiRequest(`/api/v1/activities/?type=task&client=${companyId}&is_done=false&page_size=200`));
+              requests.push(this.allPages(`/api/v1/activities/?type=task&client=${companyId}&is_done=false&page_size=200`));
             }
             if (currentTaskId) {
               requests.push(this.apiRequest(`/api/v1/activities/${currentTaskId}/`));
@@ -6088,7 +6158,7 @@
           if (code === "sent" || code === "delivered") return "border-emerald-400/30 bg-emerald-400/10 text-emerald-200";
           if (code === "queued" || code === "sending") return "border-amber-400/30 bg-amber-400/10 text-amber-200";
           if (code === "failed" || code === "requires_manual_retry") return "border-red-400/30 bg-red-400/10 text-red-200";
-          return "border-crm-border bg-[#12324e] text-crm-text";
+          return "border-crm-border bg-crm-panelSoft text-crm-text";
         },
         communicationMessageDirectionLabel(value) {
           return String(value || "").trim().toLowerCase() === "incoming" ? "Входящее" : "Исходящее";
@@ -6205,7 +6275,7 @@
           const isActive = normalized === String(this.communicationsTimelineFilter || "all").trim().toLowerCase();
           return isActive
             ? "border-crm-accent bg-crm-accent/15 text-white"
-            : "border-crm-border bg-[#123753] text-crm-muted hover:border-crm-accent/70 hover:text-white";
+            : "border-crm-border bg-crm-panelSoft text-crm-muted hover:border-crm-accent/70 hover:text-white";
         },
         communicationsTimelineItemTitle(item) {
           if (!item || typeof item !== "object") {
@@ -6379,8 +6449,8 @@
           this.isCommunicationsCompaniesLoading = true;
           try {
             const [companiesPayload, dealsPayload] = await Promise.all([
-              this.apiRequest("/api/v1/clients/?company_type=client&page_size=500"),
-              this.apiRequest("/api/v1/deals/?page_size=500"),
+              this.allPages("/api/v1/clients/?company_type=client&page_size=100"),
+              this.allPages("/api/v1/deals/?page_size=100"),
             ]);
             this.communicationsCompanies = this.normalizePaginatedResponse(companiesPayload).map((item) => this.mapClient(item));
             this.communicationsDeals = this.normalizePaginatedResponse(dealsPayload).map((item) => this.mapDeal(item));
@@ -6397,6 +6467,7 @@
           );
 
           if (!visibleCompanies.length) {
+            if (this.hasMessageDraft()) return;
             this.communicationsSelectedCompanyId = null;
             this.communicationsContacts = [];
             this.communicationsConversations = [];
@@ -6423,7 +6494,8 @@
           }
           this.isCommunicationsContactsLoading = true;
           try {
-            const payload = await this.apiRequest(`/api/v1/contacts/?client=${normalizedCompanyId}&page_size=100`);
+            const payload = await this.allPages(`/api/v1/contacts/?client=${normalizedCompanyId}&page_size=100`);
+            if (normalizedCompanyId !== this.communicationsSelectedCompanyId) return;
             this.communicationsContacts = this.normalizePaginatedResponse(payload).map((item) => this.mapContact(item));
           } finally {
             this.isCommunicationsContactsLoading = false;
@@ -6490,6 +6562,7 @@
               this.apiRequest(`/api/v1/settlements/contracts/?client=${normalizedCompanyId}&page_size=100`),
               ...companyDeals.map((deal) => this.apiRequest(`/api/v1/deal-documents/?deal=${deal.id}&page_size=100`)),
             ]);
+            if (normalizedCompanyId !== this.communicationsSelectedCompanyId) return;
             const companyRecords = this.normalizePaginatedResponse(companyPayload).map((item) => (
               this.normalizeCommunicationsDocument(item, "company")
             ));
@@ -6537,6 +6610,7 @@
               method: "POST",
               body: formData,
             });
+            if (companyId !== this.communicationsSelectedCompanyId) return;
             const normalizedDocument = this.normalizeCommunicationsDocument(created, "company");
             this.communicationsDocuments = [normalizedDocument, ...(this.communicationsDocuments || [])];
             const selectedKeys = new Set(this.communicationsSelectedDocumentKeys || []);
@@ -6571,6 +6645,7 @@
               this.apiRequest(`/api/v1/communications/messages/?client=${normalizedCompanyId}&page_size=200`),
               this.apiRequest(`/api/telephony/calls/?entity_type=company&entity_id=${normalizedCompanyId}&page_size=100`),
             ]);
+            if (normalizedCompanyId !== this.communicationsSelectedCompanyId) return;
             const nextConversations = this.normalizePaginatedResponse(conversationsPayload).map((item) => this.mapConversation(item));
             const nextMessages = this.normalizePaginatedResponse(messagesPayload).map((item) => this.mapCommunicationsTimelineMessage(item));
             const nextCalls = this.normalizePaginatedResponse(callsPayload).map((item) => this.mapCommunicationsTimelineCall(item));
@@ -6603,12 +6678,28 @@
             }
           }
         },
+        hasMessageDraft() {
+          return !!(this.communicationsSelectedDocumentKeys.length ||
+            (this.communicationsComposerMode && (this.communicationsComposer.bodyText || this.communicationsComposer.subject)));
+        },
+        confirmDropMessage() {
+          return window.confirm("Есть черновик сообщения. Продолжить и очистить текст и вложения?");
+        },
         async selectCommunicationsCompany(companyId, options = {}) {
+          if (this.isCommunicationsSending || this.isCommunicationsDocumentUploading) return;
           const normalizedCompanyId = this.toIntOrNull(companyId);
           const previousCompanyId = this.toIntOrNull(this.communicationsSelectedCompanyId);
+          if (previousCompanyId !== normalizedCompanyId) {
+            if (this.hasMessageDraft() && !this.confirmDropMessage()) return;
+            this.closeCommunicationsCompose();
+            this.communicationsContacts = [];
+            this.communicationsDocuments = [];
+            this.communicationsMessages = [];
+            this.communicationsCalls = [];
+            this.communicationsConversations = [];
+            this.communicationsSelectedTimelineItemKey = "";
+          }
           this.communicationsSelectedCompanyId = normalizedCompanyId;
-          this.communicationsSelectedTimelineItemKey = "";
-          this.communicationsComposerMode = "";
           if (!normalizedCompanyId) {
             this.communicationsContacts = [];
             this.communicationsConversations = [];
@@ -6630,6 +6721,7 @@
             this.loadCommunicationsDocuments(normalizedCompanyId),
             this.loadCommunicationsTimeline(normalizedCompanyId, { preserveSelection: !!options.preserveSelection }),
           ]);
+          if (normalizedCompanyId !== this.communicationsSelectedCompanyId) return;
           if (options.composeMode) {
             this.openCommunicationsCompose(options.composeMode);
           }
@@ -6639,6 +6731,8 @@
             return;
           }
           const normalizedMode = String(mode || "email").trim().toLowerCase();
+          if (this.communicationsComposerMode === normalizedMode) return;
+          if (this.communicationsComposerMode && this.hasMessageDraft() && !this.confirmDropMessage()) return;
           this.communicationsComposerMode = normalizedMode;
           this.communicationsComposer = this.getDefaultCommunicationsComposer(normalizedMode);
         },
@@ -6742,11 +6836,7 @@
             ? options.preselectedDocumentKeys.map((item) => String(item || "").trim()).filter(Boolean)
             : [];
 
-          this.setSection("communications");
-          if (preselectedDocumentKeys.length) {
-            this.communicationsSelectedDocumentKeys = preselectedDocumentKeys;
-            this.communicationsContextDealId = this.toIntOrNull(options.dealId);
-          }
+          if (this.setSection("communications") === false) return;
           await this.loadCommunicationsCompanies();
           let targetCompanyId = normalizedCompanyId;
           if (!targetCompanyId) {
@@ -6754,6 +6844,10 @@
           }
           if (targetCompanyId) {
             await this.selectCommunicationsCompany(targetCompanyId, { composeMode });
+            if (this.communicationsSelectedCompanyId === targetCompanyId && preselectedDocumentKeys.length) {
+              this.communicationsSelectedDocumentKeys = preselectedDocumentKeys;
+              this.communicationsContextDealId = this.toIntOrNull(options.dealId);
+            }
           }
         },
         async openCommunicationsFromDealDocument(documentItem) {
@@ -6765,7 +6859,7 @@
             return;
           }
           if (this.showModal) {
-            this.closeModal();
+            if (this.closeModal() === false) return;
           }
           await this.openCommunicationsSection({
             companyId,
@@ -6775,7 +6869,7 @@
           });
         },
         openTelephonySettingsFromCommunications() {
-          this.setSection("telephony");
+          if (this.setSection("telephony") === false) return;
         },
         async startCallFromCommunications() {
           const companyId = this.toIntOrNull(this.communicationsSelectedCompanyId);
@@ -7173,7 +7267,10 @@
             return this.automationDataLoadPromise;
           }
           this.automationDataLoadPromise = Promise.all([
-            this.loadSection("leads", { force }),
+            this.allPages("/api/v1/leads/?unassigned=true&page_size=100").then(rows => {
+              this.unassignedLeads = this.mapSectionRecords("leads", rows);
+              this.cacheRows("leads", this.unassignedLeads);
+            }),
             this.loadAutomationDrafts(),
             this.loadAutomationQueue(),
             this.loadAutomationMessageDrafts(),
@@ -7657,6 +7754,85 @@
             this.forms.companies.noteDraft = "";
           }
         },
+        keywordIntentLabel(intent) {
+          return { purchase: "Покупка / заказ", comparison: "Выбор подрядчика", research: "Информационный", education: "Учебный", irrelevant: "Нерелевантный" }[intent] || intent;
+        },
+        keywordSourceLabel(source) {
+          return { wordstat: "Wordstat", wordstat_association: "Ассоциация Wordstat", user: "Введён вручную" }[source] || source;
+        },
+        async loadKeywordHistory(append = false) {
+          if (this.keywordHistoryBusy) return;
+          this.keywordHistoryBusy = true;
+          try {
+            const payload = await this.apiRequest(append ? this.keywordHistoryNext : "/api/v1/keyword-analyses/");
+            this.keywordHistory = append ? [...this.keywordHistory, ...payload.results] : payload.results;
+            this.keywordHistoryNext = payload.next || "";
+            this.keywordHistoryLoaded = true;
+          } catch (error) {
+            this.keywordError = `Ошибка загрузки истории: ${error.message}`;
+          } finally {
+            this.keywordHistoryBusy = false;
+          }
+        },
+        async openKeywordAnalysis(id) {
+          if (this.keywordBusy || this.keywordDetailBusy) return;
+          this.keywordDetailBusy = true;
+          this.keywordError = "";
+          try {
+            const analysis = await this.apiRequest(`/api/v1/keyword-analyses/${id}/`);
+            const inputs = analysis.inputs;
+            this.keywordAnalysis = analysis;
+            this.keywordForm = {
+              seed: analysis.seed, business: inputs.business || "", regions: (inputs.regions || []).join(", "), limit: inputs.limit,
+              queriesText: (inputs.queries || []).map((row) => `${row.phrase}${row.cpc != null ? `;${row.cpc}` : ""}`).join("\n"),
+              average_order_value: inputs.average_order_value ?? "", margin_percent: inputs.margin_percent ?? "", conversion_percent: inputs.conversion_percent ?? ""
+            };
+            this.keywordTab = "commercial";
+            this.search = "";
+          } catch (error) {
+            this.keywordError = error.message;
+          } finally {
+            this.keywordDetailBusy = false;
+          }
+        },
+        async analyzeKeywordForm() {
+          if (this.keywordBusy || this.keywordDetailBusy) return;
+          this.keywordError = "";
+          this.keywordBusy = true;
+          try {
+            const form = this.keywordForm;
+            const regions = form.regions.trim() ? form.regions.split(/[,;\s]+/).filter(Boolean).map((value) => {
+              if (!/^\d+$/.test(value)) throw new Error("Регионы: укажите числовые коды через запятую, например 213, 2.");
+              return Number(value);
+            }) : [];
+            const queries = form.queriesText.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((line) => {
+              const parts = line.split(";");
+              if (parts.length > 2) throw new Error("Формат строки: запрос;CPC. Стоимость клика необязательна.");
+              const row = { phrase: parts[0].trim() };
+              if (parts.length === 2 && parts[1].trim()) {
+                row.cpc = Number(parts[1].trim().replace(",", "."));
+                if (!Number.isFinite(row.cpc) || row.cpc < 0) throw new Error("CPC должен быть неотрицательным числом.");
+              }
+              return row;
+            });
+            const body = { seed: form.seed, business: form.business, regions, limit: Number(form.limit), queries };
+            for (const field of ["average_order_value", "margin_percent", "conversion_percent"]) {
+              if (form[field] !== "") {
+                body[field] = Number(form[field]);
+                if (!Number.isFinite(body[field])) throw new Error("Проверьте числовые параметры экономики.");
+              }
+            }
+            const analysis = await this.apiRequest("/api/v1/keyword-analyses/", { method: "POST", body });
+            this.keywordAnalysis = analysis;
+            this.keywordTab = "commercial";
+            this.search = "";
+            await this.loadKeywordHistory();
+          } catch (error) {
+            this.keywordError = error.message;
+          } finally {
+            this.keywordBusy = false;
+          }
+        },
         async apiRequest(url, options = {}) {
           const headers = { ...(options.headers || {}) };
           const method = String(options.method || "GET").toUpperCase();
@@ -7674,9 +7850,10 @@
           const response = await fetch(url, {
             method,
             credentials: "same-origin",
+            signal: options.signal || (method === "GET" && typeof AbortSignal !== "undefined" ? AbortSignal.timeout?.(15000) : undefined),
             headers,
             body: hasBody ? (isFormData ? options.body : JSON.stringify(options.body)) : undefined
-          });
+          }).catch(error => { throw Object.assign(error, {uncertain: requiresCsrf}); });
           let payload = null;
           try {
             payload = await response.json();
@@ -7685,7 +7862,7 @@
           }
           if (!response.ok) {
             const message = this.extractErrorMessage(payload, `HTTP ${response.status}`);
-            throw new Error(message);
+            throw Object.assign(new Error(message), { status: response.status, payload });
           }
           return payload;
         },
@@ -8162,7 +8339,7 @@
           if (priority === "medium") {
             return "border-sky-400/30 bg-sky-400/10";
           }
-          return "border-crm-border bg-[#102f4a]";
+          return "border-crm-border bg-crm-field";
         },
         toggleManagerNotifications() {
           this.showManagerNotifications = !this.showManagerNotifications;
@@ -9451,7 +9628,7 @@
           if (priority === "medium") {
             return "border-sky-400/40 bg-sky-400/10";
           }
-          return "border-crm-border/80 bg-[#0f2f4a]";
+          return "border-crm-border/80 bg-crm-field";
         },
         availableTouchResults(channelId, currentResultId = null) {
           if (this.showAllTouchResults) {
@@ -9517,31 +9694,6 @@
             return "";
           }
           return this.statusClass(item.status);
-        },
-        isTopPriorityItem(item) {
-          if (this.activeSection === "companies") {
-            return this.companyHasActiveDeals(item.id);
-          }
-          return false;
-        },
-        getSortRank(item) {
-          if (this.activeSection === "leads") {
-            const statusCode = String(item.statusCode || "").toLowerCase();
-            if (statusCode === "lost") return 1;
-            if (statusCode === "converted") return 2;
-            if (statusCode === "spam") return 3;
-            return 0;
-          }
-          if (this.activeSection === "deals") {
-            const palette = this.dealStatusCategory(item);
-            if (palette === "won") return 1;
-            if (palette === "lost") return 2;
-            return 0;
-          }
-          if (this.activeSection === "tasks") {
-            return this.isTaskActiveStatus(item.taskStatus) ? 0 : 1;
-          }
-          return 0;
         },
         compareActiveTasksByDueAt(leftItem, rightItem) {
           const leftDueAt = this.parseTaskDueTimestamp(leftItem?.dueAtRaw);
@@ -9759,14 +9911,14 @@
             ? nextFilters.map((item) => String(item || "").trim()).filter(Boolean)
             : [];
           const fallbackFilters = this.defaultStatusFiltersForSection(normalizedSection);
-          this.selectedStatusFilters = normalizedFilters.length ? normalizedFilters : fallbackFilters;
+          this.selectedStatusFilters = Array.isArray(nextFilters) ? normalizedFilters : fallbackFilters;
         },
         normalizeStatusFiltersBySection(payload) {
           const normalized = {};
           this.statusFilterSections().forEach((section) => {
             const rawValue = payload && Array.isArray(payload[section]) ? payload[section] : [];
             const normalizedValue = rawValue.map((item) => String(item || "").trim()).filter(Boolean);
-            normalized[section] = normalizedValue.length ? normalizedValue : this.defaultStatusFiltersForSection(section);
+            normalized[section] = Array.isArray(payload?.[section]) ? normalizedValue : this.defaultStatusFiltersForSection(section);
           });
           return normalized;
         },
@@ -9797,23 +9949,11 @@
           });
           return normalized;
         },
-        itemMatchesStatsQuickFilter(item, filterValue) {
-          const normalizedFilter = String(filterValue || "").trim();
-          if (!normalizedFilter) {
-            return true;
-          }
-          if (this.activeSection === "companies") {
-            if (normalizedFilter === "active") {
-              return item?.isActive !== false;
-            }
-            if (normalizedFilter === "in_progress") {
-              return this.companyHasActiveDeals(item?.id);
-            }
-            return true;
-          }
-          return this.getItemStatusBucket(item) === normalizedFilter;
-        },
         isStatsQuickFilterActive(filterValue) {
+          if (!this.activeStatsQuickFilter && this.selectedStatusFilters.length) {
+            return this.activeSection === "leads" && this.selectedStatusFilters.length === 1
+              && this.selectedStatusFilters[0] === "Новый" && filterValue === "new";
+          }
           return String(this.activeStatsQuickFilter || "") === String(filterValue || "");
         },
         setStatsQuickFilter(filterValue = "") {
@@ -9822,22 +9962,18 @@
             return;
           }
           const normalizedValue = String(filterValue || "").trim();
+          this.selectedStatusFilters = [];
           this.statsQuickFilterBySection = {
             ...this.statsQuickFilterBySection,
             [section]: normalizedValue,
           };
           this.persistFilters();
         },
-        statsCardClass(filterValue = "") {
-          return this.isStatsQuickFilterActive(filterValue)
-            ? "border-crm-accent bg-crm-accent/12 shadow-[0_0_0_1px_rgba(96,165,250,0.18)_inset]"
-            : "border-crm-border bg-crm-panel";
-        },
         persistFilters() {
           this.syncStatusFiltersForSection(this.activeSection);
           this.syncStatsQuickFilterForSection(this.activeSection);
           try {
-            window.localStorage.setItem(FILTERS_STORAGE_KEY, JSON.stringify({
+            window.CrmCollections.storage.setItem(FILTERS_STORAGE_KEY, JSON.stringify({
               statusFiltersBySection: this.statusFiltersBySection,
               statsQuickFilterBySection: this.statsQuickFilterBySection,
               dealCompanyFilterId: this.dealCompanyFilterId,
@@ -9855,7 +9991,7 @@
         },
         restoreFilters() {
           try {
-            const rawValue = window.localStorage.getItem(FILTERS_STORAGE_KEY);
+            const rawValue = window.CrmCollections.storage.getItem(FILTERS_STORAGE_KEY);
             if (!rawValue) {
               this.statusFiltersBySection = this.normalizeStatusFiltersBySection({});
               this.applyStatusFiltersForSection(this.activeSection);
@@ -9899,6 +10035,7 @@
           }
         },
         toggleStatusFilterValue(value) {
+          this.statsQuickFilterBySection[this.activeSection] = "";
           if (this.selectedStatusFilters.includes(value)) {
             this.selectedStatusFilters = this.selectedStatusFilters.filter((item) => item !== value);
             this.persistFilters();
@@ -9908,7 +10045,7 @@
           this.persistFilters();
         },
         clearStatusFilter() {
-          this.selectedStatusFilters = this.defaultStatusFiltersForSection(this.activeSection);
+          this.selectedStatusFilters = [];
           this.persistFilters();
         },
         toggleDealCompanyFilter() {
@@ -10094,6 +10231,8 @@
         countDealOpenTasks(dealId) {
           const normalizedDealId = this.toIntOrNull(dealId);
           if (!normalizedDealId) return 0;
+          const deal = this.datasets.deals.find(row => row.id === normalizedDealId);
+          if (deal?.openTasksCount != null) return deal.openTasksCount;
           return this.datasets.tasks.filter((task) => {
             if (String(task.dealId || "") !== String(normalizedDealId)) {
               return false;
@@ -10158,8 +10297,62 @@
         isCompanyCardExpanded(companyId) {
           return !!this.expandedCompanyCards[String(companyId || "")];
         },
+        modalSnapshot() {
+          const extra = {
+            companies: [this.companyContactForm], deals: [this.dealTaskForm, this.dealCompanyForm, this.dealContactForm],
+            tasks: [this.taskFollowUpForm], touches: [this.touchFollowUpForm],
+          };
+          return JSON.stringify([this.forms[this.activeSection], extra[this.activeSection]], (k,v) =>
+            ["events", "history", "pomodoroCount"].includes(k) ? undefined : v);
+        },
+        prepareCard() {
+          const section = this.activeSection;
+          const key = [section, this.editingTaskId, this.editingLeadId, this.editingDealId, this.editingCompanyId, this.editingTouchId, this.editingContactId].join("/");
+          if (this.cardKey === key || this.preparingKey === key) return;
+          this.preparingKey = key;
+          this.cardKey = "";
+          this.loadRelations(section);
+          this.$nextTick(() => {
+            this.preparingKey = "";
+            if (!this.showModal || this.activeSection !== section) return;
+            this.cardKey = key;
+            if (this.modalParentContext && this.$refs.cardBody) this.$refs.cardBody.scrollTop = 0;
+            this.modalBaseline = this.restoreBaseline || this.modalSnapshot();
+            this.restoreBaseline = null;
+            this.$refs.card?.focus({preventScroll:true});
+            if (this.activeSection === "tasks" && this.isTaskSummaryEditing("dueAt")) {
+              this.$refs.card?.querySelector('[data-field="due_at"]')?.focus();
+            }
+          });
+        },
+        hasPendingChanges() {
+          return this.showModal && this.modalBaseline && this.modalBaseline !== this.modalSnapshot();
+        },
+        warnBeforeUnload(event) {
+          if (this.hasPendingChanges() || this.hasMessageDraft()) {
+            event.preventDefault();
+            event.returnValue = "";
+          }
+        },
+        allowExit() {
+          if (this.isSaving) return false;
+          return !this.hasPendingChanges() || window.confirm("Есть несохранённые изменения. Выйти без сохранения?");
+        },
         async handleGlobalKeydown(event) {
+          if (event.defaultPrevented || event.isComposing || event.target?.closest?.("dialog")) return;
+          if (this.showModal && event.key === "Tab" && this.$refs?.card) {
+            const nodes = [...this.$refs.card.querySelectorAll("button, input, textarea, select, a[href], [tabindex='0']")]
+              .filter(node => !node.disabled && node.getClientRects().length);
+            const first = nodes[0], last = nodes.at(-1);
+            if (first && (event.shiftKey ? [first, this.$refs.card].includes(document.activeElement) : document.activeElement === last)) {
+              event.preventDefault();
+              (event.shiftKey ? last : first).focus();
+            }
+            return;
+          }
+
           if (event.key === "Escape") {
+            if (this.showDealDocumentSendSidebar) { this.closeDealDocumentSendSidebar(); return; }
             if (this.showManagerNotifications) {
               event.preventDefault();
               this.showManagerNotifications = false;
@@ -10179,7 +10372,7 @@
 
           const target = event.target;
           const tagName = String((target && target.tagName) || "").toUpperCase();
-          if (tagName === "TEXTAREA") {
+          if (["TEXTAREA", "BUTTON", "SELECT", "A"].includes(tagName)) {
             return;
           }
 
@@ -10335,37 +10528,49 @@
             body: { status: targetStatus.id }
           });
         },
-        async onStatusChipClick(item) {
-          if (!this.canQuickChangeStatus(item)) return;
+        quickAction(item) {
+          if (this.activeSection === "tasks") return item.taskStatus === "todo" ? "Взять в работу" : "Завершить…";
+          const code = LEAD_STATUS_MAIN_FLOW_NEXT[item.statusCode];
+          return code === "converted" ? "Конвертировать в сделку" : "→ " + (this.getLeadStatusByCode(code)?.name || code);
+        },
+        async onStatusChipClick(item, confirmed = false) {
+          const key = this.activeSection + item.id;
+          if (!this.canQuickChangeStatus(item) || this.changingStatus[key]) return;
+          if (this.activeSection === "leads" && item.statusCode === "qualified" && !confirmed) {
+            this.conversionLead = item;
+            this.$refs.convert.showModal();
+            return;
+          }
+          this.changingStatus[key] = true;
+          this.errorMessage = "";
           try {
-            this.isLoading = true;
             if (this.activeSection === "leads") {
               const targetCode = LEAD_STATUS_MAIN_FLOW_NEXT[item.statusCode];
               await this.setLeadStatus(item.id, targetCode);
               if (targetCode === "converted") {
-                await Promise.all([this.loadSection("leads"), this.loadSection("deals")]);
-              } else {
-                await this.loadSection("leads");
+                this.sectionCollectionState.deals.stale = true;
+                this.listNotice = "Лид конвертирован. Сделка доступна в разделе «Сделки».";
               }
+              await this.refreshSaved("leads");
             }
-            if (this.activeSection === "tasks") {
+            else if (this.activeSection === "tasks") {
               const targetStatus = this.nextTaskStatus(item.taskStatus);
               if (targetStatus) {
                 if (targetStatus === "done") {
-                  this.openTaskEditor({ ...item, status: "done" });
+                  this.openTaskEditor({ ...item, taskStatus: "done", status: "done" });
                 } else {
                   await this.apiRequest(`/api/v1/activities/${item.id}/`, {
                     method: "PATCH",
                     body: { status: targetStatus }
                   });
-                  await this.loadSection("tasks");
+                  await this.refreshSaved("tasks");
                 }
               }
             }
           } catch (error) {
             this.errorMessage = `Ошибка смены статуса: ${error.message}`;
           } finally {
-            this.isLoading = false;
+            delete this.changingStatus[key];
           }
         },
         onRowClick(item) {
@@ -10660,7 +10865,8 @@
           }
           if (this.activeSection === "deals" && this.toIntOrNull(this.editingDealId)) {
             return {
-              section: "deals",
+              scrollTop: this.$refs?.cardBody?.scrollTop || 0,
+              baseline: this.modalBaseline, section: "deals",
               editingDealId: this.toIntOrNull(this.editingDealId),
               dealSummaryEditingField: String(this.dealSummaryEditingField || ""),
               showDealTaskForm: !!this.showDealTaskForm,
@@ -10676,7 +10882,8 @@
           }
           if (this.activeSection === "leads" && this.toIntOrNull(this.editingLeadId)) {
             return {
-              section: "leads",
+              scrollTop: this.$refs?.cardBody?.scrollTop || 0,
+              baseline: this.modalBaseline, section: "leads",
               editingLeadId: this.toIntOrNull(this.editingLeadId),
               leadSummaryEditingField: String(this.leadSummaryEditingField || ""),
               showLeadDocumentsPanel: !!this.showLeadDocumentsPanel,
@@ -10694,6 +10901,12 @@
           this.clearUiErrors({ modalOnly: true });
           this.setTouchResultPrompt("");
           this.showAllTouchResults = false;
+          this.savedStep = null;
+          this.saveUncertain = false;
+          this.restoreBaseline = context.baseline;
+          this.$nextTick(() => {
+            if (this.$refs.cardBody) this.$refs.cardBody.scrollTop = context.scrollTop || 0;
+          });
           this.activeSection = context.section;
           this.showModal = true;
           this.editingContactId = null;
@@ -10797,33 +11010,17 @@
           this.$nextTick(() => this.applyTouchAutomationRule());
         },
         openTaskFromDeal(task) {
-          this.taskDealFilterId = task.dealId || this.editingDealId || null;
-          this.taskDealFilterLabel = task.deal || this.forms.deals.title || "";
-          this.persistFilters();
-          this.openTaskEditor(task, { parentContext: this.modalParentContext || this.captureModalParentContext() });
+          this.openTaskEditor(task, {parentContext: this.modalParentContext || this.captureModalParentContext()});
         },
         async openTaskListForDeal() {
-          if (!this.editingDealId) return;
-          this.taskDealFilterId = this.editingDealId;
-          this.taskDealFilterLabel = this.forms.deals.title || `Сделка #${this.editingDealId}`;
-          this.closeModal();
-          this.activeSection = "tasks";
-          this.search = "";
-          this.showStatusFilter = false;
-          this.showTaskCompanyFilter = false;
-          this.showTaskCategoryFilter = false;
-          this.showTaskDealFilter = false;
-          this.showTouchCompanyFilter = false;
-          this.showTouchDealFilter = false;
-          this.selectedStatusFilters = [];
-          this.selectedTaskCompanyFilters = [];
-          this.selectedTaskCategoryFilters = [];
-          this.selectedTouchCompanyFilters = [];
-          this.clearTouchDealFilter();
+          const id = this.editingDealId;
+          const name = this.forms.deals.title;
+          if (!id || this.setSection("tasks") === false) return;
+          await this.$nextTick();
+          this.resetList();
+          this.taskDealFilterId = id;
+          this.taskDealFilterLabel = name || `Сделка #${id}`;
           this.persistFilters();
-          if (!this.datasets.tasks.length) {
-            await this.reloadActiveSection();
-          }
         },
         toggleDealTaskForm() {
           this.showDealTaskForm = !this.showDealTaskForm;
@@ -10937,13 +11134,13 @@
           };
         },
         persistPomodoroTimerState() {
-          window.localStorage.setItem(TASK_POMODORO_STORAGE_KEY, JSON.stringify(this.createPomodoroTimerState(this.pomodoroTimer)));
+          window.CrmCollections.storage.setItem(TASK_POMODORO_STORAGE_KEY, JSON.stringify(this.createPomodoroTimerState(this.pomodoroTimer)));
         },
         clearPersistedPomodoroTimerState() {
-          window.localStorage.removeItem(TASK_POMODORO_STORAGE_KEY);
+          window.CrmCollections.storage.removeItem(TASK_POMODORO_STORAGE_KEY);
         },
         restorePomodoroTimerState() {
-          const rawValue = window.localStorage.getItem(TASK_POMODORO_STORAGE_KEY);
+          const rawValue = window.CrmCollections.storage.getItem(TASK_POMODORO_STORAGE_KEY);
           if (!rawValue) {
             this.pomodoroTimer = this.createPomodoroTimerState();
             return;
@@ -12390,6 +12587,7 @@
           this.$nextTick(() => this.applyTouchAutomationRule());
         },
         quickAddLeadTask() {
+          this.modalParentContext = this.captureModalParentContext();
           this.activeSection = "tasks";
           this.editingTaskId = null;
           this.forms.tasks = {
@@ -12523,7 +12721,10 @@
         startCompanySummaryEdit(fieldKey) {
           this.companySummaryEditingField = String(fieldKey || "");
         },
-        stopCompanySummaryEdit(fieldKey = "") {
+        stopCompanySummaryEdit(fieldKey = "", event = null) {
+          // Mobile keyboards can blur a field without moving focus to another control.
+          if (event?.type === "blur" && !event.relatedTarget) return;
+
           if (!fieldKey || this.isCompanySummaryEditing(fieldKey)) {
             this.companySummaryEditingField = "";
           }
@@ -12561,7 +12762,7 @@
             const nextAction = this.leadSummaryNextAction;
             if (nextAction?.item) {
               if (nextAction.item.dueAtRaw || nextAction.item.taskStatus) {
-                this.openTaskEditor(nextAction.item);
+                this.openTaskEditor(nextAction.item, { parentContext: this.captureModalParentContext() });
                 return;
               }
               this.openTouchEditor(nextAction.item, { parentContext: this.captureModalParentContext() });
@@ -12838,6 +13039,7 @@
           return `${diffDays} дн`;
         },
         openLeadFromCompanyPanel(lead) {
+          if (!this.allowExit()) return;
           this.activeSection = "leads";
           this.showStatusFilter = false;
           this.showDealCompanyFilter = false;
@@ -12849,6 +13051,7 @@
           this.openLeadEditor(lead);
         },
         openDealFromCompanyPanel(deal) {
+          if (!this.allowExit()) return;
           this.activeSection = "deals";
           this.showStatusFilter = false;
           this.showDealCompanyFilter = false;
@@ -13073,10 +13276,10 @@
           }
           this.isDealTasksLoading = true;
           try {
-            const payload = await this.apiRequest(
-              `/api/v1/activities/?type=task&deal=${this.editingDealId}&page_size=100`
-            );
-            const tasks = this.normalizePaginatedResponse(payload);
+            const target = this.editingDealId;
+            const tasks = await this.allPages(`/api/v1/activities/?type=task&deal=${target}&page_size=100`);
+            if (target !== this.editingDealId) return;
+            this.cacheRows("tasks", this.mapSectionRecords("tasks", tasks));
             this.dealTasksForActiveDeal = this.sortTasksByListRules(tasks.map((item) => {
               const taskStatus = item.status || (item.is_done ? "done" : "todo");
               return {
@@ -13098,7 +13301,7 @@
             };
             }));
           } catch (error) {
-            this.errorMessage = `Ошибка загрузки задач сделки: ${error.message}`;
+            this.relationError = `Ошибка загрузки задач сделки: ${error.message}`;
             this.dealTasksForActiveDeal = [];
           } finally {
             this.isDealTasksLoading = false;
@@ -13120,8 +13323,9 @@
 
           this.isTaskTouchesLoading = true;
           try {
-            const payload = await this.apiRequest(`/api/v1/activities/?${params.toString()}`);
-            const touches = this.normalizePaginatedResponse(payload);
+            const touches = await this.allPages(`/api/v1/activities/?${params.toString()}`);
+            if (dealId !== this.toIntOrNull(this.forms.tasks.dealId) || clientId !== this.toIntOrNull(this.forms.tasks.companyId)
+                || leadId !== this.toIntOrNull(this.forms.tasks.leadId)) return;
             this.taskTouchOptions = touches.map((item) => ({
               id: item.id,
               subject: item.subject || `Активность #${item.id}`,
@@ -13141,7 +13345,7 @@
             return;
           }
           try {
-            const payload = await this.apiRequest(`/api/v1/contacts/?client=${companyId}&page_size=100`);
+            const payload = await this.allPages(`/api/v1/contacts/?client=${companyId}&page_size=100`);
             const contacts = this.normalizePaginatedResponse(payload).map((item) => this.mapContact(item));
             this.datasets.contacts = this.mergeSectionRecords(this.datasets.contacts, contacts);
           } catch (error) {
@@ -13156,7 +13360,8 @@
           }
           this.isDealContactsLoading = true;
           try {
-            const payload = await this.apiRequest(`/api/v1/contacts/?client=${companyId}&page_size=100`);
+            const payload = await this.allPages(`/api/v1/contacts/?client=${companyId}&page_size=100`);
+            if (companyId !== this.toIntOrNull(this.forms.deals.companyId)) return;
             const contacts = this.normalizePaginatedResponse(payload);
             this.dealCompanyContacts = contacts.map((item) => ({
               id: item.id,
@@ -13300,10 +13505,9 @@
           }
           this.isCompanyContactsLoading = true;
           try {
-            const payload = await this.apiRequest(
-              `/api/v1/contacts/?client=${this.editingCompanyId}&page_size=100`
-            );
-            const contacts = this.normalizePaginatedResponse(payload);
+            const target = this.editingCompanyId;
+            const contacts = await this.allPages(`/api/v1/contacts/?client=${target}&page_size=100`);
+            if (target !== this.editingCompanyId) return;
             this.companyContactsForActiveCompany = contacts.map((item) => ({
               id: item.id,
               fullName: `${item.first_name || ""} ${item.last_name || ""}`.trim() || `Контакт #${item.id}`,
@@ -13327,17 +13531,13 @@
           }
         },
         openContactFromCompany(contact) {
+          if (!this.allowExit()) return;
           this.activeSection = "contacts";
           this.showStatusFilter = false;
           this.showTaskCompanyFilter = false;
           this.showTaskCategoryFilter = false;
           this.showTouchCompanyFilter = false;
           this.showTouchDealFilter = false;
-          this.selectedStatusFilters = [];
-          this.selectedTaskCompanyFilters = [];
-          this.selectedTaskCategoryFilters = [];
-          this.selectedTouchCompanyFilters = [];
-          this.clearTouchDealFilter();
           this.openContactEditor({
             id: contact.id,
             fullName: contact.fullName || "",
@@ -13410,6 +13610,7 @@
           }
           return {
             id: item.id,
+            openTasksCount: item.open_tasks_count,
             name: item.title || `Сделка #${item.id}`,
             description: item.description || "",
             sourceId: item.source || "",
@@ -13470,6 +13671,8 @@
           const resolvedIndustry = this.resolvePrimaryIndustry(item.industry, item.okved, normalizedOkveds);
           return {
             id: item.id,
+            openDealsCount: item.open_deals_count,
+            openTasksCount: item.open_tasks_count,
             name: item.name || `Компания #${item.id}`,
             company: item.name || "",
             phone: item.phone || "",
@@ -13560,14 +13763,14 @@
             resultOptionName: item.result_option_name || "",
             resultOptionCode: item.result_option_code || "",
             company: item.company_name || "",
-            phone: item.task_subject
+            relatedLabel: item.task_subject
               ? `Задача: ${item.task_subject}`
               : (item.deal_title
                 ? `Сделка: ${item.deal_title}`
                 : (item.lead_title
                   ? `Лид: ${item.lead_title}`
                   : (item.contact_name ? `Контакт: ${item.contact_name}` : "—"))),
-            email: this.formatDueLabel(item.happened_at),
+            happenedAtLabel: this.formatDueLabel(item.happened_at),
             status: normalized.status,
             statusLabel: normalized.label,
             happenedAtRaw: item.happened_at || null,
@@ -13736,85 +13939,169 @@
           if (section === "touches") return records.map(this.mapTouch);
           return [];
         },
-        mergeSectionRecords(existingRecords, nextRecords) {
-          const merged = [];
-          const seenIds = new Set();
-          [...(Array.isArray(existingRecords) ? existingRecords : []), ...(Array.isArray(nextRecords) ? nextRecords : [])]
-            .forEach((item) => {
-              const key = String(item?.id || "");
-              if (!key || seenIds.has(key)) {
-                return;
-              }
-              seenIds.add(key);
-              merged.push(item);
-            });
-          return merged;
+        mergeSectionRecords(previous, rows) { return window.CrmCollections.merge(previous, rows); },
+        cacheRows(section, rows) {
+          this.datasets[section] = window.CrmCollections.merge(this.datasets[section] || [], rows);
+        },
+        async allPages(url) {
+          const records = [];
+          const seen = new Set();
+          while (url && !seen.has(url)) {
+            seen.add(url);
+            const payload = await this.apiRequest(url);
+            records.push(...this.normalizePaginatedResponse(payload));
+            url = payload?.next;
+          }
+          return records;
+        },
+        async loadRelations(section) {
+          const form = this.forms[section] || {};
+          const client = section === "companies" ? this.editingCompanyId : form.companyId;
+          const lead = section === "leads" ? this.editingLeadId : form.leadId;
+          const requests = [];
+          const add = (key, path) => requests.push(this.allPages("/api/v1/" + path)
+            .then(rows => this.cacheRows(key, this.mapSectionRecords(key, rows))));
+          const token = ++this.relationToken;
+          this.relationError = "";
+          this.relationsLoading = true;
+          if (!["companies", "leads"].includes(section)) {
+            if (client && !this.datasets.companies.some(row => row.id === client)) {
+              requests.push(this.fetchCompanyById(client).then(row => this.cacheRows("companies", [row])));
+            }
+            if (section !== "deals" && !this.companyDirectory) {
+              this.companyDirectory = this.allPages(SECTION_ENDPOINTS.companies)
+                .then(rows => this.cacheRows("companies", this.mapSectionRecords("companies", rows)))
+                .catch(error => {this.companyDirectory = null; throw error;});
+            }
+            if (this.companyDirectory) requests.push(this.companyDirectory);
+          }
+          if (section === "tasks" && client) add("deals", "deals/?page_size=100&client=" + client);
+          if (section === "tasks" && !client) add("leads", "leads/?page_size=100");
+          if (section === "deals" && this.editingDealId) add("touches", "touches/?page_size=100&deal=" + this.editingDealId);
+          if (section === "leads" && lead) add("touches", "touches/?page_size=100&lead=" + lead);
+          if (client && ["companies", "touches"].includes(section)) {
+            add("leads", "leads/?page_size=100&client=" + client);
+            add("deals", "deals/?page_size=100&client=" + client);
+            add("tasks", "activities/?type=task&page_size=100&client=" + client);
+          }
+          if (lead) add("tasks", "activities/?type=task&page_size=100&lead=" + lead);
+          try {
+            await Promise.all(requests);
+          } catch (error) {
+            if (token === this.relationToken) this.relationError = [403,404].includes(error.status) ? "Запись недоступна" : error.message;
+          } finally {
+            if (token === this.relationToken) this.relationsLoading = false;
+          }
+        },
+        refreshDue() {
+          if (!document.hidden && this.activeSection === "tasks" && this.dueBucket && !this.showModal && !this.activeSectionCollectionState.loading) {
+            this.loadSection("tasks").catch(() => {});
+          }
+        },
+        async retryRelations() {
+          await Promise.all([this.loadRelations(this.activeSection),
+            this.activeSection === "deals" ? this.loadTasksForDeal() : null]);
         },
         async loadSection(section, options = {}) {
-          const endpoint = SECTION_ENDPOINTS[section];
-          if (!endpoint) return;
-          const { append = false, url = "", force = false } = options;
-          const requestUrl = String(url || endpoint).trim();
-          if (!requestUrl) return;
-          const currentState = this.sectionCollectionState?.[section] || { loaded: false, next: "", isLoadingMore: false };
-          if (append && (!currentState.next || currentState.isLoadingMore)) {
+          if (!SECTION_ENDPOINTS[section]) return;
+          const state = this.sectionCollectionState[section];
+          const key = section === this.activeSection ? this.currentQuery : state.queryKey || SECTION_ENDPOINTS[section];
+          const append = !!options.append;
+          const same = state.queryKey === key;
+          if (append && (!same || !state.next || state.isLoadingMore || state.loading)) return;
+          if (same && !options.force && !append && state.loading) return state.pending;
+          if (same && options.cached && state.loaded && !state.stale) {
+            this.restoreScroll(section);
             return;
           }
-
-          this.sectionCollectionState = {
-            ...this.sectionCollectionState,
-            [section]: {
-              ...currentState,
-              isLoadingMore: append,
-            },
-          };
-
-          try {
-            const payload = await this.apiRequest(requestUrl);
-            const records = this.mapSectionRecords(section, this.normalizePaginatedResponse(payload));
-            const nextUrl = String(payload?.next || "").trim();
-            this.datasets[section] = append
-              ? this.mergeSectionRecords(this.datasets[section], records)
-              : records;
-            this.sectionCollectionState = {
-              ...this.sectionCollectionState,
-              [section]: {
-                loaded: true,
-                next: nextUrl,
-                isLoadingMore: false,
-              },
-            };
-          } catch (error) {
-            this.sectionCollectionState = {
-              ...this.sectionCollectionState,
-              [section]: {
-                ...currentState,
-                isLoadingMore: false,
-              },
-            };
-            throw error;
+          if (!same) {
+            state.pages = 0;
+            this.scrollPositions[section] = 0;
+            Object.assign(state, {rows: [], loaded: false, next: "", count: 0, stats: null});
           }
+          const depth = same && !append ? state.pages || 1 : 1;
+          const id = (state.requestId || 0) + 1;
+          Object.assign(state, {requestId: id, queryKey: key, loading: !append, isLoadingMore: append, error: ""});
+          const pending = (async () => {
+            try {
+              const payload = await this.apiRequest(append ? state.next : key);
+              if (id !== state.requestId) return;
+              const records = this.mapSectionRecords(section, this.normalizePaginatedResponse(payload));
+              let next = payload.next;
+              let pages = 1;
+              while (next && pages < depth) {
+                const more = await this.apiRequest(next);
+                if (id !== state.requestId) return;
+                records.push(...this.mapSectionRecords(section, this.normalizePaginatedResponse(more)));
+                next = more.next;
+                pages++;
+              }
+              state.pages = append ? (state.pages || 1) + 1 : pages;
+              this.cacheRows(section, records);
+              state.rows = append ? window.CrmCollections.merge(state.rows, records) : records;
+              Object.assign(state, {loaded: true, stale: false, next: next || "",
+                count: payload.count ?? state.rows.length, stats: payload.stats || (append ? state.stats : null)});
+              if (!append) this.restoreScroll(section);
+            } catch (error) {
+              if (id !== state.requestId) return;
+              state.refreshError = !append;
+              state.error = error.message;
+              state.stale = true;
+              throw error;
+            } finally {
+              if (id === state.requestId) Object.assign(state, {loading: false, isLoadingMore: false, pending: null});
+            }
+          })();
+          state.pending = pending;
+          return pending;
         },
-        async loadAutomationDrafts() {
-          const payload = await this.apiRequest("/api/v1/automation-drafts/?status=pending&page_size=200");
-          const records = this.normalizePaginatedResponse(payload);
-          this.datasets.automationDrafts = records.map((item) => this.mapAutomationDraft(item));
+        restoreScroll(section) {
+          this.$nextTick?.(() => {
+            const list = this.$refs?.list;
+            if (section !== this.activeSection || !list) return;
+            const saved = this.scrollPositions[section];
+            const anchor = saved?.id && list.querySelector('[data-id="' + saved.id + '"]');
+            list.scrollTop = anchor ? list.scrollTop + anchor.getBoundingClientRect().top - list.getBoundingClientRect().top - saved.offset : saved?.top || 0;
+          });
         },
-        async loadAutomationQueue() {
-          const payload = await this.apiRequest("/api/v1/automation-queue/?status=pending&page_size=200");
-          const records = this.normalizePaginatedResponse(payload);
-          this.datasets.automationQueue = records.map((item) => this.mapAutomationQueueItem(item));
+        async loadAutomationPage(key, append = false) {
+          const [path, mapper] = {
+            automationDrafts: ["automation-drafts", "mapAutomationDraft"],
+            automationQueue: ["automation-queue", "mapAutomationQueueItem"],
+            automationMessageDrafts: ["automation-message-drafts", "mapAutomationMessageDraft"],
+          }[key];
+          this.automationPages[key] ||= {};
+          const state = this.automationPages[key];
+          if (state.loading || (append && !state.next)) return;
+          state.loading = true;
+          state.error = "";
+          try {
+            let url = append ? state.next : "/api/v1/" + path + "/?status=pending&page_size=100";
+            const pages = append ? 1 : state.pages || 1;
+            let rows = append ? this.datasets[key] : [];
+            let count, loaded = 0;
+            while (url && loaded < pages) {
+              const payload = await this.apiRequest(url);
+              rows = window.CrmCollections.merge(rows, this.normalizePaginatedResponse(payload).map(this[mapper]));
+              count = payload.count ?? rows.length;
+              url = payload.next;
+              loaded++;
+            }
+            this.datasets[key] = rows;
+            Object.assign(state, {count, next: url, pages: append ? state.pages + loaded : loaded});
+          } catch (error) { state.error = error.message; }
+          finally { state.loading = false; }
         },
-        async loadAutomationMessageDrafts() {
-          const payload = await this.apiRequest("/api/v1/automation-message-drafts/?status=pending&page_size=200");
-          const records = this.normalizePaginatedResponse(payload);
-          this.datasets.automationMessageDrafts = records.map((item) => this.mapAutomationMessageDraft(item));
-        },
+        loadAutomationDrafts() { return this.loadAutomationPage("automationDrafts"); },
+        loadAutomationQueue() { return this.loadAutomationPage("automationQueue"); },
+        loadAutomationMessageDrafts() { return this.loadAutomationPage("automationMessageDrafts"); },
         async loadAllSections() {
           this.isLoading = true;
           this.errorMessage = "";
           try {
-            if (this.isCommunicationsSection) {
+            if (this.isKeywordSection) {
+              await this.loadKeywordHistory();
+            } else if (this.isCommunicationsSection) {
               await this.loadCommunicationsCompanies();
               await this.ensureCommunicationsCompanySelection();
             } else if (!this.isTelephonySection) {
@@ -13834,7 +14121,9 @@
           this.isLoading = true;
           this.errorMessage = "";
           try {
-            if (this.isTelephonySection) {
+            if (this.isKeywordSection) {
+              await this.loadKeywordHistory();
+            } else if (this.isTelephonySection) {
               await this.loadTelephonySettings(true);
             } else if (this.isCommunicationsSection) {
               await this.loadCommunicationsCompanies(true);
@@ -13869,9 +14158,12 @@
         },
         handleListScroll(event) {
           const container = event?.target;
-          if (!container || this.isLoading || this.activeSectionCollectionState?.isLoadingMore) {
+          if (!container || this.activeSectionCollectionState.loading || this.activeSectionCollectionState?.isLoadingMore) {
             return;
           }
+          const anchor = [...container.children].find(row => row.dataset.id && row.getBoundingClientRect().bottom > container.getBoundingClientRect().top);
+          this.scrollPositions[this.activeSection] = { top: container.scrollTop, id: anchor?.dataset.id,
+            offset: anchor ? anchor.getBoundingClientRect().top - container.getBoundingClientRect().top : 0 };
           const remaining = Number(container.scrollHeight || 0) - Number(container.scrollTop || 0) - Number(container.clientHeight || 0);
           if (remaining <= 180) {
             this.loadNextPageForActiveSection();
@@ -13922,13 +14214,16 @@
           }
         },
         setSection(section) {
+          if (!this.allowExit() || this.isCommunicationsSending || this.isCommunicationsDocumentUploading) return false;
+          if (this.activeSection === "communications" && this.hasMessageDraft() && !this.confirmDropMessage()) return false;
+          this.showModal = false;
+          this.modalParentContext = null;
           this.activeSection = section;
-          window.localStorage.setItem("crm_active_section", section);
+          window.CrmCollections.storage.setItem("crm_active_section_" + currentUserId, section);
           this.clearTelephonyNotice();
           this.leadSummaryEditingField = "";
           this.taskSummaryEditingField = "";
           this.companySummaryEditingField = "";
-          this.search = "";
           this.showStatusFilter = false;
           this.showDealCompanyFilter = false;
           this.showTaskCompanyFilter = false;
@@ -14019,6 +14314,7 @@
           this.search = "";
         },
         closeModal() {
+          if (!this.allowExit()) return false;
           if ((this.activeSection === "touches" || this.activeSection === "tasks") && this.modalParentContext) {
             this.restoreModalParentContext();
             return;
@@ -14480,7 +14776,7 @@
             }
           });
         },
-        async createTaskFromDeal(dealId = null) {
+        async createTaskFromDeal(dealId = null, chained = false) {
           const targetDealId = this.toIntOrNull(dealId) || this.editingDealId;
           if (!targetDealId) {
             throw new Error("Сначала откройте сделку");
@@ -14515,9 +14811,11 @@
             });
             this.resetDealTaskForm();
             this.showDealTaskForm = false;
-            await this.loadTasksForDeal();
-            await this.loadSection("tasks");
+            if (chained) return;
+            await Promise.all([this.loadTasksForDeal(), this.loadSection("tasks")])
+              .catch(() => { this.refreshFailed = true; });
           } catch (error) {
+            if (chained) throw error;
             this.setUiError(`Ошибка создания задачи: ${error.message}`, { modal: true });
           } finally {
             this.isDealTaskSaving = false;
@@ -15031,52 +15329,92 @@
             }
           });
         },
-        async createItem() {
-          this.isSaving = true;
-          this.clearUiErrors({ modalOnly: true });
-          try {
-            const returnToParentAfterChildModal = (this.activeSection === "touches" || this.activeSection === "tasks") && !!this.modalParentContext;
-            let savedDeal = null;
-            let savedCompany = null;
-            const currentTouchId = this.editingTouchId;
-            if (this.activeSection === "leads" && this.editingLeadId) await this.updateLead();
-            if (this.activeSection === "leads" && !this.editingLeadId) await this.createLead();
-            if (this.activeSection === "deals") {
+        async savePrimary(section) {
+          switch (section) {
+            case "deals":
               this.validateDealCompanyRequirement();
               this.validateDealFailureReason();
               this.validateDealTaskRequirement();
               this.validatePendingDealTaskDraft();
+              return this.editingDealId ? this.updateDeal() : this.createDeal();
+            case "companies":
+              if (this.hasCompanyContactDraft() && !this.companyContactForm.fullName.trim()) throw new Error("Укажите ФИО контакта.");
+              return this.editingCompanyId ? this.updateCompany() : this.createCompany();
+            case "leads": return this.editingLeadId ? this.updateLead() : this.createLead();
+            case "contacts": return this.editingContactId ? this.updateContact() : this.createContact();
+            case "tasks": return this.editingTaskId ? this.updateTask() : this.createTask();
+            case "touches": return this.editingTouchId ? this.updateTouch() : this.createTouch();
+            default: throw new Error("Неизвестный раздел");
+          }
+        },
+        async refreshSaved(section = this.activeSection) {
+          this.refreshFailed = false;
+          const jobs = [this.loadSection(section, {force: true})];
+          if (this.sectionUsesAutomationData(section)) jobs.push(this.ensureAutomationDataLoaded(true));
+          const results = await Promise.allSettled(jobs);
+          this.refreshFailed = results.some(x => x.status === "rejected");
+        },
+        async createItem() {
+          if (this.isSaving || this.saveUncertain || (this.savedStep && this.savedStep.section !== this.activeSection)) return;
+          this.$refs?.card?.querySelectorAll('[aria-invalid="true"]').forEach(node => {
+            node.removeAttribute("aria-invalid");
+            node.removeAttribute("aria-describedby");
+          });
+          this.isSaving = true;
+          this.listNotice = "";
+          this.clearUiErrors({ modalOnly: true });
+          const section = this.activeSection;
+          const parent = this.modalParentContext;
+          const originalId = {tasks:this.editingTaskId, leads:this.editingLeadId, deals:this.editingDealId,
+            contacts:this.editingContactId, companies:this.editingCompanyId, touches:this.editingTouchId}[section];
+          try {
+            if (!this.savedStep) {
+              const result = await this.savePrimary(section);
+              const keys = {deals:"editingDealId", companies:"editingCompanyId", touches:"editingTouchId", tasks:"editingTaskId"};
+              const id = result?.id || this[keys[section]];
+              const child = (section === "deals" && this.hasPendingDealTaskDraft())
+                || (section === "companies" && this.hasCompanyContactDraft())
+                || (section === "touches" && this.hasValidTouchFollowUp())
+                || (section === "tasks" && this.editingTaskId && this.showTaskFollowUpSuggestion && this.hasPreparedTaskFollowUp());
+              if (child) {
+                this[keys[section]] = id;
+                if (!id) throw Object.assign(new Error("Нет ID записи"), {uncertain: true});
+                this.savedStep = {id, section, primary: JSON.stringify(this.forms[section])};
+              }
             }
-            if (this.activeSection === "deals" && this.editingDealId) savedDeal = await this.updateDeal();
-            if (this.activeSection === "deals" && !this.editingDealId) savedDeal = await this.createDeal();
-            if (this.activeSection === "deals" && this.hasPendingDealTaskDraft()) {
-              await this.createTaskFromDeal(savedDeal && savedDeal.id ? savedDeal.id : this.editingDealId);
+            if (this.savedStep) {
+              const {id, primary} = this.savedStep;
+              if (primary !== JSON.stringify(this.forms[section])) {
+                throw new Error("Основная запись уже сохранена. Отмените новые правки основной формы, чтобы повторить только связанное действие.");
+              }
+              if (section === "deals") await this.createTaskFromDeal(id, true);
+              if (section === "companies") await this.persistCompanyContactDraft(id);
+              if (section === "tasks") await this.createFollowUpTaskFromCurrentDeal();
+              if (section === "touches") await this.createFollowUpTaskFromCurrentTouch(id);
             }
-            if (this.activeSection === "contacts" && this.editingContactId) await this.updateContact();
-            if (this.activeSection === "contacts" && !this.editingContactId) await this.createContact();
-            if (this.activeSection === "companies" && this.editingCompanyId) savedCompany = await this.updateCompany();
-            if (this.activeSection === "companies" && !this.editingCompanyId) {
-              savedCompany = await this.createCompany();
-              this.editingCompanyId = this.toIntOrNull(savedCompany?.id);
-            }
-            if (this.activeSection === "companies" && this.hasCompanyContactDraft()) {
-              const companyIdForContact = this.toIntOrNull(savedCompany?.id || this.editingCompanyId);
-              await this.persistCompanyContactDraft(companyIdForContact, {
-                reloadCompanyContacts: false,
-                reloadContactsSection: false,
-              });
-            }
-            if (this.activeSection === "tasks" && this.editingTaskId) await this.updateTask();
-            if (this.activeSection === "tasks" && this.editingTaskId && this.showTaskFollowUpSuggestion && this.hasPreparedTaskFollowUp()) {
-              await this.createFollowUpTaskFromCurrentDeal();
-            }
-            if (this.activeSection === "tasks" && !this.editingTaskId) await this.createTask();
-            let savedTouch = null;
-            if (this.activeSection === "touches" && currentTouchId) savedTouch = await this.updateTouch();
-            if (this.activeSection === "touches" && !currentTouchId) savedTouch = await this.createTouch();
-            if (this.activeSection === "touches" && this.hasValidTouchFollowUp()) {
-              await this.createFollowUpTaskFromCurrentTouch(savedTouch && savedTouch.id ? savedTouch.id : currentTouchId);
-            }
+          } catch (error) {
+            this.isSaving = false;
+            this.saveUncertain = !!error.uncertain || error.status >= 500;
+            const prefix = this.savedStep ? "Запись №" + this.savedStep.id + " сохранена. " : "";
+            if (this.savedStep || this.saveUncertain) this.sectionCollectionState[section].stale = true;
+            this.setUiError(prefix + (this.saveUncertain ? "Результат запроса не подтверждён. Проверьте записи перед повтором." : error.message), {modal:true});
+            this.$nextTick?.(() => {
+              const key = Object.keys(error.payload || {})[0];
+              const field = key === "client" ? "company" : key;
+              const input = this.$refs.card?.querySelector('[data-field="' + field?.replace(/[^a-z_]/gi, "") + '"]');
+              if (input) {
+                input.setAttribute("aria-invalid", "true");
+                input.setAttribute("aria-describedby", "crm-form-error");
+              }
+              (input || this.$refs.formError)?.focus();
+            });
+            return;
+          }
+          this.savedStep = null;
+          this.modalBaseline = "";
+          this.isSaving = false;
+          for (const state of Object.values(this.sectionCollectionState)) state.stale = true;
+          try {
             this.showModal = false;
             this.cancelSourceCreate();
             this.editingLeadId = null;
@@ -15099,24 +15437,15 @@
             this.showCompanyLeadsPanel = false;
             this.resetCompanyContactForm();
             this.companyContactsForActiveCompany = [];
-            if (this.activeSection === "leads") {
-              await Promise.all([this.loadSection("leads"), this.loadSection("deals"), this.loadAutomationDrafts(), this.loadAutomationQueue(), this.loadAutomationMessageDrafts()]);
-            } else if (this.activeSection === "deals") {
-              await Promise.all([this.loadSection("deals"), this.loadSection("companies"), this.loadAutomationDrafts(), this.loadAutomationQueue(), this.loadAutomationMessageDrafts()]);
-            } else if (this.activeSection === "tasks") {
-              await Promise.all([this.loadSection("tasks"), this.loadSection("deals"), this.loadSection("companies"), this.loadAutomationDrafts(), this.loadAutomationQueue(), this.loadAutomationMessageDrafts()]);
-            } else if (this.activeSection === "touches") {
-              await Promise.all([this.loadSection("touches"), this.loadSection("leads"), this.loadSection("deals"), this.loadSection("companies"), this.loadAutomationDrafts(), this.loadAutomationQueue(), this.loadAutomationMessageDrafts()]);
-            } else {
-              await this.reloadActiveSection();
+            if (parent) await this.restoreModalParentContext();
+            if (section === "companies") this.companyDirectory = null;
+            await this.refreshSaved(this.activeSection);
+            if (!parent && originalId && !this.refreshFailed && this.activeSection === section
+                && !this.currentItems.some(item => item.id === originalId)) {
+              this.listNotice = "Запись сохранена и больше не видна на текущей странице.";
             }
-            if (returnToParentAfterChildModal) {
-              await this.restoreModalParentContext();
-            }
-          } catch (error) {
-            this.setUiError(`Ошибка сохранения: ${error.message}`, { modal: true });
-          } finally {
-            this.isSaving = false;
+          } catch {
+            this.refreshFailed = true;
           }
         },
         statusClass(status) {
@@ -15142,46 +15471,55 @@
         }
       },
       async mounted() {
+        window.addEventListener("beforeunload", this.warnBeforeUnload);
+        document.addEventListener("visibilitychange", this.refreshDue);
+        this.dueTimer = window.setInterval(this.refreshDue, 60000);
         document.addEventListener("click", this.handleDocumentClick);
         document.addEventListener("keydown", this.handleGlobalKeydown);
-        this.restorePomodoroTimerState();
-        this.startPomodoroTicker();
-        const savedSection = window.localStorage.getItem("crm_active_section");
-        if (
-          savedSection
-          && (
-            Object.prototype.hasOwnProperty.call(SECTION_ENDPOINTS, savedSection)
-            || savedSection === "telephony"
-            || savedSection === "communications"
-          )
-        ) {
-          this.activeSection = savedSection;
-        }
         try {
-          await this.loadMetaOptions();
-        } catch (error) {
-          this.errorMessage = `Ошибка загрузки справочников: ${error.message}`;
-        }
-        await this.loadAllSections();
-        this.isSectionLazyLoadingReady = true;
-        if (this.activeSection === "telephony") {
-          try {
-            await this.loadTelephonySettings();
-          } catch (error) {
-            this.errorMessage = `Ошибка загрузки телефонии: ${error.message}`;
+          this.restorePomodoroTimerState();
+          this.startPomodoroTicker();
+          const savedSection = window.CrmCollections.storage.getItem("crm_active_section_" + currentUserId);
+          if (
+            savedSection
+            && (
+              Object.prototype.hasOwnProperty.call(SECTION_ENDPOINTS, savedSection)
+              || savedSection === "telephony"
+              || savedSection === "communications"
+              || savedSection === "semantics"
+            )
+          ) {
+            this.activeSection = savedSection;
           }
-        } else if (this.activeSection === "communications") {
           try {
-            await this.loadCommunicationsCompanies();
+            await this.loadMetaOptions();
           } catch (error) {
-            this.errorMessage = `Ошибка загрузки коммуникаций: ${error.message}`;
+            this.metaError = `Ошибка загрузки справочников: ${error.message}`;
           }
-        }
-        this.ensureTelephonyIncomingCallsPolling();
-        this.restoreFilters();
-        window.setTimeout(() => this.hideStartupScreen(), 500);
+          this.restoreFilters();
+          await this.loadAllSections();
+          this.isSectionLazyLoadingReady = true;
+          if (this.activeSection === "telephony") {
+            try {
+              await this.loadTelephonySettings();
+            } catch (error) {
+              this.errorMessage = `Ошибка загрузки телефонии: ${error.message}`;
+            }
+          } else if (this.activeSection === "communications") {
+            try {
+              await this.loadCommunicationsCompanies();
+            } catch (error) {
+              this.errorMessage = `Ошибка загрузки коммуникаций: ${error.message}`;
+            }
+          }
+          this.ensureTelephonyIncomingCallsPolling();
+        } finally { this.hideStartupScreen(); }
       },
       beforeUnmount() {
+        window.removeEventListener("beforeunload", this.warnBeforeUnload);
+        window.clearTimeout(this.listTimer);
+        window.clearInterval(this.dueTimer);
+        document.removeEventListener("visibilitychange", this.refreshDue);
         document.removeEventListener("click", this.handleDocumentClick);
         document.removeEventListener("keydown", this.handleGlobalKeydown);
         this.stopPomodoroTicker();

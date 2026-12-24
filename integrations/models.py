@@ -209,6 +209,7 @@ class LlmProviderAccount(TimestampedModel):
     project = models.CharField(max_length=255, blank=True, default="", verbose_name="Project")
     is_active = models.BooleanField(default=True, verbose_name="Активен")
     use_for_touch_analysis = models.BooleanField(default=False, verbose_name="Использовать для анализа касаний")
+    use_for_keyword_analysis = models.BooleanField(default=False, verbose_name="Использовать для анализа семантики")
     priority = models.PositiveIntegerField(default=100, verbose_name="Приоритет")
 
     class Meta:

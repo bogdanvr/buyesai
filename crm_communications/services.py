@@ -8,7 +8,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from crm.models import Client, CommunicationChannel, Contact, Deal, Lead, LeadSource, LeadStatus, Touch
+from crm.models import Client, CommunicationChannel, Contact, Deal, Lead, TrafficSource, LeadStatus, Touch
 from crm.models.touch import TouchDirection
 from crm_communications.models import (
     AttemptStatus,
@@ -231,11 +231,14 @@ class InboundLeadService:
         return LeadStatus.objects.filter(code="new").order_by("id").first()
 
     @staticmethod
-    def _source_by_code(*, code: str) -> LeadSource | None:
+    def _source_by_code(*, code: str) -> TrafficSource | None:
         normalized_code = str(code or "").strip().lower()
         if not normalized_code:
             return None
-        return LeadSource.objects.filter(code=normalized_code).order_by("id").first()
+        source, _ = TrafficSource.objects.get_or_create(
+            code=normalized_code, defaults={"name": normalized_code.capitalize()}
+        )
+        return source
 
     @staticmethod
     @transaction.atomic

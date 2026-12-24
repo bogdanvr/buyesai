@@ -1,9 +1,9 @@
-from rest_framework.permissions import SAFE_METHODS, BasePermission
+from rest_framework.permissions import BasePermission
 
 
-class IsStaffOrReadOnly(BasePermission):
+class IsActiveStaff(BasePermission):
+    """Default for internal CRM resources, including safe methods."""
+
     def has_permission(self, request, view):
-        if request.method in SAFE_METHODS:
-            return True
         user = request.user
-        return bool(user and user.is_authenticated and user.is_staff)
+        return bool(user and user.is_authenticated and user.is_active and user.is_staff)

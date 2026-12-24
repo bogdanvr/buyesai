@@ -1,19 +1,28 @@
 document.addEventListener("DOMContentLoaded", () => {
     const burger = document.querySelector(".burger");
-    const mobileNav = document.querySelector(".mobile-nav");
+    const nav = document.getElementById("navigation");
 
-    if (!burger || !mobileNav) return;
-
-    const closeMenu = () => {
-        mobileNav.classList.remove("open");
-    };
-
+    function setMenu(open) {
+        nav.classList.toggle("open", open);
+        burger.setAttribute("aria-expanded", String(open));
+    }
     burger.addEventListener("click", () => {
-        mobileNav.classList.toggle("open");
+        const open = !nav.classList.contains("open");
+        if (open) document.querySelector(".consultant-fab.is-open")?.click();
+        setMenu(open);
+        if (open) nav.querySelector("a").focus({preventScroll: true});
     });
-
-    mobileNav.addEventListener("click", (event) => {
-        if (!event.target.closest("a")) return;
-        closeMenu();
+    document.addEventListener("click", event => {
+        if (!burger.contains(event.target)) setMenu(false);
     });
+    document.addEventListener("focusin", event => {
+        if (!nav.contains(event.target) && !burger.contains(event.target)) setMenu(false);
+    });
+    document.addEventListener("keydown", event => {
+        if (event.key === "Escape" && nav.classList.contains("open")) {
+            setMenu(false);
+            burger.focus();
+        }
+    });
+    matchMedia("(max-width: 1020px)").addEventListener("change", () => setMenu(false));
 });

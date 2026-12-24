@@ -79,6 +79,10 @@ class FormSubmission(models.Model):
     telegram_sent_count = models.PositiveIntegerField(default=0, verbose_name="Успешных отправок Telegram")
     telegram_total_targets = models.PositiveIntegerField(default=0, verbose_name="Всего Telegram-чатов")
     telegram_errors = models.TextField(blank=True, default="", verbose_name="Ошибки Telegram")
+    telegram_pending = models.BooleanField(default=False, db_index=True, verbose_name="Ожидает отправки Telegram")
+    telegram_attempts = models.PositiveIntegerField(default=0, verbose_name="Попыток отправки Telegram")
+    telegram_next_attempt_at = models.DateTimeField(null=True, blank=True, verbose_name="Следующая попытка Telegram")
+    telegram_delivered_chat_ids = models.JSONField(default=list, blank=True, verbose_name="Telegram-чаты с доставкой")
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="Создано")
 
     class Meta:

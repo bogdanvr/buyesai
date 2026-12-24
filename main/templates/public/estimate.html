@@ -1,0 +1,29 @@
+<section class="band estimate" id="quiz">
+    <div class="container paired">
+        <div>
+            <p class="kicker">Калькулятор времени</p>
+            <h2>Сколько часов освободится за&nbsp;месяц?</h2>
+            <p class="lede">Выберите одну задачу, например подготовку предложения. Укажите, как часто её выполняют и сколько времени сможет сэкономить ИИ.</p>
+            <div class="sliders">
+                <label for="volume">Операций в месяц</label>
+                <output for="volume">[[ volume ]]</output>
+                <input id="volume" type="range" min="50" max="5000" step="50" v-model.number="volume">
+                <label for="minutes">Минут на операцию</label>
+                <output for="minutes">[[ minutes ]]</output>
+                <input id="minutes" type="range" min="1" max="60" v-model.number="minutes">
+                <label for="share">Доля экономии</label>
+                <output for="share">[[ share ]]%</output>
+                <input id="share" type="range" min="5" max="95" step="5" v-model.number="share">
+            </div>
+        </div>
+        <div class="estimate-result">
+            <div class="gauge" :style="{'--share': share + '%'}" aria-live="polite" aria-atomic="true">
+                <p>Потенциальная экономия</p>
+                <strong>[[ hours ]] ч</strong>
+                <p>из [[ totalHours ]] ч в месяц</p>
+            </div>
+            <small>Это предварительная оценка. Фактическую экономию времени замерим на пилоте.</small>
+            <button class="action" @click="openDiscuss('Проверить расчёт на аудите', true)">Проверить расчёт на аудите {% include 'public/arrow.html' %}</button>
+        </div>
+    </div>
+</section>

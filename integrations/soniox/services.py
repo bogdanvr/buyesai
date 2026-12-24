@@ -144,6 +144,8 @@ def refresh_phone_call_transcription(call: PhoneCall) -> dict:
                 "transcription_completed_at",
             ],
         )
+        if call.company_id or call.deal_id or call.lead_id or call.contact_id:
+            call.touch = TouchAiAnalysisService.ensure_phone_call_touch(call)
         TouchAiAnalysisService.analyze_phone_call_if_needed(call)
         return {"ok": True, "status": call.transcription_status, "completed": True}
     if normalized_status == PhoneCallTranscriptionStatus.FAILED:

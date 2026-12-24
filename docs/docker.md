@@ -9,6 +9,7 @@ PostgreSQL работает на сервере вне Docker. Compose не со
 - `web`: Django ASGI через Uvicorn, по умолчанию два процесса.
 - `nginx`: HTTP на `127.0.0.1:8080`, статика `/assets/` и файлы `/media/`.
 - `outbox`, `novofon`: существующие обработчики очередей в отдельных контейнерах.
+- `forms`: отправляет сохранённые заявки сайта в Telegram, повторяя неудачные попытки.
 - `imap`: опциональный сборщик почты, включается профилем `mail`.
 
 Статика и загруженные файлы хранятся в томах `static_data` и `media_data`.
@@ -48,6 +49,9 @@ DB_PASSWORD=your-existing-database-password
 - `DJANGO_SECRET_KEY`: секрет Django; при переносе рабочего сервиса сохранить
   действующий ключ, чтобы существующие сессии и подписи оставались валидными.
 - `DJANGO_ALLOWED_HOSTS`: домены сайта без схемы и порта.
+- `DADATA_KEY`: API-ключ DaData для подсказок компаний на сайте. Пустое значение
+  отключает подсказки: `/api/dadata/party/?q=5503190710` вернёт HTTP 503
+  с ошибкой `dadata_not_configured`.
 - `DJANGO_CSRF_TRUSTED_ORIGINS`: адреса с протоколом и, при необходимости, портом.
 - `CRM_PUBLIC_BASE_URL`: публичный адрес CRM для ссылок на документы.
 - `DB_SSLMODE`: режим TLS PostgreSQL, по умолчанию `prefer`; для удалённой БД
@@ -75,6 +79,15 @@ APP_ENV_FILE=.env.production docker compose --env-file .env.production up -d --b
 `--env-file` задаёт значения для подстановок Compose, `APP_ENV_FILE` — файл
 переменных, передаваемый приложению. Без них в обоих случаях используется `.env`.
 Секреты, локальные базы, `media` и виртуальное окружение исключены из контекста сборки.
+
+После изменения `DADATA_KEY` в файле окружения пересоздать контейнер приложения:
+
+```bash
+docker compose up -d --no-deps --force-recreate web
+```
+
+При отдельном файле окружения использовать те же `APP_ENV_FILE` и `--env-file`,
+что и при запуске. `docker compose restart` не обновляет переменные контейнера.
 
 ## Доступ к PostgreSQL на сервере
 
@@ -162,14 +175,14 @@ docker compose up -d
 миграций остановить приложение и обработчики, затем пересобрать образ и запустить:
 
 ```bash
-docker compose --profile mail stop nginx web outbox novofon imap
+docker compose --profile mail stop nginx web outbox forms novofon imap
 docker compose up -d --build
 ```
 
 Если почтовый профиль используется, добавить `--profile mail` и во вторую команду.
 
 ```bash
-docker compose logs -f --tail=100 web outbox novofon
+docker compose logs -f --tail=100 web outbox forms novofon
 docker compose exec web python manage.py check
 docker compose run --rm --no-deps -T web tar -cf - -C /app/media . > media-backup.tar
 docker compose down
@@ -177,6 +190,58 @@ docker compose down
 
 `down` сохраняет тома с файлами. `down -v` удаляет эти тома. PostgreSQL находится
 вне Docker, её данные этими командами не затрагиваются.
+
+## Заявки сайта и Telegram
+
+Заявка сохраняется в БД до подтверждения на сайте; создание лида в CRM выполняется
+в том же запросе. Telegram обрабатывается
+контейнером `forms` через FastAPI отдельно: медленный или недоступный Telegram не задерживает
+ответ посетителю. Запрос аналитики также не блокирует отправку формы.
+
+Заявки отправляются через FastAPI на сервере чата. В `.env` **сайта** указать:
+
+```dotenv
+TELEGRAM_RELAY_URL=https://chat.buyes.pro/api/telegram
+TELEGRAM_RELAY_SECRET=общий-секрет-с-сервером-чата
+```
+
+На сервере **FastAPI** установить тот же `TELEGRAM_RELAY_SECRET`, а также
+`BOT_TOKEN`, `TELEGRAM_CHAT_CHANNEL` и `REDIS_URL`. Историю консультанта отправляет
+FastAPI worker `app.workers.telegram_worker`. Настройка и порядок обновления
+описаны в [инструкции интеграции](../deploy/chat/telegram-relay.README.md).
+
+Для заявок сайта контейнер `forms` обращается только к HTTPS-сервису FastAPI.
+HTTP 200 означает завершённую отправку в Telegram, а не просто приём запроса.
+FastAPI запоминает прогресс по стабильному ID заявки и пропускает уже отправленные
+части при повторе. Статус Django «Отправлено» выставляется после этого подтверждения.
+
+Проверить связь между серверами без отправки сообщений:
+
+```bash
+docker compose exec web python manage.py check_form_telegram
+docker compose logs --tail=100 forms
+```
+
+`telegram_relay_not_configured` означает отсутствие адреса или общего секрета.
+`relay_http_401` — секреты двух приложений отличаются; `relay_http_404` — FastAPI
+не обновлён или Nginx не проксирует `/api/telegram/`. Ошибки `telegram_http_*`
+приходят от Telegram на сервере FastAPI. `relay_ConnectTimeout` и подобные ошибки
+относятся к соединению сайта с FastAPI.
+
+В админке «Сайт и формы → Отправки форм» видны ожидание, число попыток, результат
+и ошибки. Делается до 10 попыток с увеличением интервала от минуты до часа;
+успешно обработанные чаты при обычном повторе пропускаются. После устранения
+ошибки выделить заявки и выбрать «Повторить недоставленные уведомления Telegram».
+Старые заявки автоматически не рассылаются. Если процесс аварийно завершится
+после приёма сообщения Telegram, но до сохранения результата в БД, возможен дубль.
+
+Обновление требует миграции `main.0009` и запуска контейнера `forms`;
+обычный `docker compose up -d --build` выполняет миграции через `setup`.
+После изменения Telegram-переменных пересоздать оба контейнера:
+
+```bash
+docker compose up -d --no-deps --force-recreate web forms
+```
 
 ## Публичный сервер и HTTPS
 

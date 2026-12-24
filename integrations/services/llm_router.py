@@ -47,10 +47,18 @@ def _build_target_from_provider(provider: LlmProviderAccount) -> LlmRouteTarget 
 
 
 def resolve_touch_analysis_llm_target() -> LlmRouteTarget | None:
+    return _resolve_llm_target("use_for_touch_analysis")
+
+
+def resolve_keyword_analysis_llm_target() -> LlmRouteTarget | None:
+    return _resolve_llm_target("use_for_keyword_analysis")
+
+
+def _resolve_llm_target(purpose: str) -> LlmRouteTarget | None:
     providers = LlmProviderAccount.objects.filter(
         is_active=True,
-        use_for_touch_analysis=True,
         api_style=LlmApiStyle.OPENAI_COMPATIBLE,
+        **{purpose: True},
     ).order_by("priority", "id")
     for provider in providers:
         target = _build_target_from_provider(provider)

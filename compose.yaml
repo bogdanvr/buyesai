@@ -73,6 +73,15 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  forms:
+    <<: *app
+    command: ["python", "manage.py", "process_form_notifications", "--loop"]
+    depends_on:
+      web:
+        condition: service_healthy
+    restart: unless-stopped
+    stop_grace_period: 60s
+
   novofon:
     <<: *app
     command: ["bash", "scripts/systemd/run_process_novofon_webhook_queue.sh"]

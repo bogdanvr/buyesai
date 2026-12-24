@@ -25,6 +25,7 @@ class LlmProviderAccountSerializer(serializers.ModelSerializer):
             "project",
             "is_active",
             "use_for_touch_analysis",
+            "use_for_keyword_analysis",
             "priority",
             "api_key",
             "clear_api_key",

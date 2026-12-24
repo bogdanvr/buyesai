@@ -67,8 +67,8 @@ class TelephonyProviderAccountAdmin(admin.ModelAdmin):
 @admin.register(LlmProviderAccount, site=crm_admin_site)
 class LlmProviderAccountAdmin(admin.ModelAdmin):
     admin_group = "Интеграции"
-    list_display = ("name", "provider", "api_style", "model", "is_active", "use_for_touch_analysis", "priority", "updated_at")
-    list_filter = ("provider", "api_style", "is_active", "use_for_touch_analysis")
+    list_display = ("name", "provider", "api_style", "model", "is_active", "use_for_touch_analysis", "use_for_keyword_analysis", "priority", "updated_at")
+    list_filter = ("provider", "api_style", "is_active", "use_for_touch_analysis", "use_for_keyword_analysis")
     search_fields = ("name", "model", "base_url")
     readonly_fields = ("api_key_last4", "created_at", "updated_at")
     exclude = ("api_key_encrypted",)

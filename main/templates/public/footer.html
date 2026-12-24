@@ -1,0 +1,26 @@
+{% load static %}
+<footer class="site-footer">
+    <div class="container">
+        <div class="foot-nav">
+            <a href="/" aria-label="На главную"><img src="{% static 'img/buyes-wh.svg' %}" alt="BUYES" width="115"></a>
+            <div>
+                <a href="{% url 'solutions' %}">Решения</a>
+                {% for key, item in solutions.items %}
+                <a href="{% url 'solution_detail' key %}">{{ item.area }}</a>
+                {% endfor %}
+            </div>
+            <div>
+                <a href="{% url 'about' %}">О компании</a>
+                <a href="{% url 'cases' %}">Кейсы</a>
+                <a href="/#quiz">Калькулятор</a>
+                <a href="/#faq">Вопросы и ответы</a>
+            </div>
+            <div>
+                <a href="{% url 'contacts' %}">Контакты</a>
+                <a href="tel:{{ main_contact.phone|default:'+79136352211' }}">{{ main_contact.visible_phone|default:'+7 (913) 635-22-11' }}</a>
+                <span>10:00–19:00 МСК</span>
+            </div>
+        </div>
+        <small>© {% now "Y" %} BUYES AI</small>
+    </div>
+</footer>

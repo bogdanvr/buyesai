@@ -1,0 +1,19 @@
+{% extends 'public/base.html' %}
+{% block title %}Контакты и заявка на бесплатный аудит — BUYES AI{% endblock %}
+{% block description %}Позвоните команде BUYES AI или оставьте заявку на аудит. Обсудим вашу задачу и оценим сроки и стоимость пилота.{% endblock %}
+{% block content %}
+<section class="band paper">
+    <div class="container">
+        <a class="back" href="/">Главная</a>
+        <div class="paired">
+            <h1>Контакты</h1>
+            <div>
+                <a class="contact-number" href="tel:{{ main_contact.phone|default:'+79136352211' }}">{{ main_contact.visible_phone|default:'+7 (913) 635-22-11' }}</a>
+                <p class="lede">На связи с 10:00 до 19:00 МСК</p>
+                {% if main_contact.address %}<p class="lede">{{ main_contact.address }}</p>{% endif %}
+                <button class="more" @click="openDiscuss('Заказать звонок')">Заказать звонок</button>
+            </div>
+        </div>
+    </div>
+</section>
+{% endblock %}

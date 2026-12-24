@@ -1,0 +1,22 @@
+{% extends 'public/base.html' %}
+{% block title %}Кейсы внедрения ИИ в бизнесе — BUYES AI{% endblock %}
+{% block description %}Как меняются обработка заявок, управление запасами и скорость ответов в поддержке. Три проекта BUYES AI с результатами и сроками.{% endblock %}
+{% block content %}
+<section class="band night">
+    <div class="container">
+        <a class="back" href="/">Главная</a>
+        <h1>Кейсы внедрения ИИ</h1>
+        {% for key, project in cases.items %}
+        <a class="feature listing" href="{% url 'case_detail' key %}">
+            {% include 'public/art.html' with scene=project.solution %}
+            <div>
+                <p class="caption">{{ project.client }}</p>
+                <h2>{{ project.title }}</h2>
+                <div class="highlight"><strong>{{ project.metrics.0.0 }}</strong>{{ project.metrics.0.1 }}</div>
+                <span class="more">Читать кейс</span>
+            </div>
+        </a>
+        {% endfor %}
+    </div>
+</section>
+{% endblock %}

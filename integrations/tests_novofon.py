@@ -394,7 +394,10 @@ class NovofonWebhookApiTests(APITestCase):
             retry_count=2,
         )
 
-        response = self.client.post(reverse("telephony-event-reprocess", kwargs={"pk": event.pk}))
+        url = reverse("telephony-event-reprocess", kwargs={"pk": event.pk})
+        self.assertIn(self.client.post(url).status_code, [401, 403])
+        self.client.force_authenticate(user=self.user)
+        response = self.client.post(url)
 
         self.assertEqual(response.status_code, status.HTTP_202_ACCEPTED)
         event.refresh_from_db()
@@ -1347,7 +1350,7 @@ class SonioxWebhookApiTests(APITestCase):
             is_active=True,
             is_final=False,
         )
-        deal = Deal.objects.create(title="AI Call Deal", client=company, contact=contact, stage=stage)
+        deal = Deal.objects.create(title="AI Call Deal", client=company, stage=stage)
         call = PhoneCall.objects.create(
             provider=TelephonyProvider.NOVOFON,
             external_call_id="call-soniox-2",

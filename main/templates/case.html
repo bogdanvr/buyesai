@@ -1,0 +1,39 @@
+{% extends 'public/base.html' %}
+{% block title %}{{ case.title }} — кейс BUYES AI{% endblock %}
+{% block description %}{{ case.client }}. {{ case.work }}{% endblock %}
+{% block content %}
+<section class="band night">
+    <div class="container">
+        <a class="back" href="{% url 'cases' %}">Все кейсы</a>
+        <div class="feature intro">
+            <div>
+                <p class="kicker">{{ case.client }}</p>
+                <h1>{{ case.title }}</h1>
+                <button class="action" @click="openDiscuss('Обсудить похожий проект')">Обсудить похожий проект</button>
+            </div>
+            {% include 'public/art.html' with scene=case.solution %}
+        </div>
+        <dl class="results">
+            {% for value, label in case.metrics %}<div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>{% endfor %}
+        </dl>
+    </div>
+</section>
+<section class="band paper">
+    <div class="container paired">
+        <div>
+            <p class="kicker">{{ solution.area }}</p>
+            <h2>Задача</h2>
+            <p class="lede">{{ case.task }}</p>
+        </div>
+        <div>
+            <h3>Как решили</h3>
+            <p class="lede">{{ case.work }}</p>
+            <a class="more" href="{% url 'solution_detail' case.solution %}">{{ solution.title }}</a>
+        </div>
+    </div>
+    <figure class="container testimonial">
+        <blockquote>«{{ case.quote }}»</blockquote>
+        <figcaption>{{ case.client }}</figcaption>
+    </figure>
+</section>
+{% endblock %}

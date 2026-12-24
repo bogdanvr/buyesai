@@ -1,0 +1,17 @@
+[Unit]
+Description=BuyesAI Website Form Telegram Worker
+After=network.target
+
+[Service]
+Type=simple
+User=bogdan
+Group=bogdan
+WorkingDirectory=/home/bogdan/buyesai
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/home/bogdan/buyesai/env/bin/python manage.py process_form_notifications --loop
+Restart=always
+RestartSec=3
+TimeoutStopSec=60
+
+[Install]
+WantedBy=multi-user.target

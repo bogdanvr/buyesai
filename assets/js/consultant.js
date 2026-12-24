@@ -7,6 +7,9 @@
     }
 
     const tokenUrl = root.dataset.tokenUrl || '/api/chat/token';
+    const connectTimeoutMs = 10000;
+    const replyTimeoutMs = 45000;
+    const unavailableMessage = 'Сейчас не получается получить ответ консультанта. Попробуйте ещё раз или оставьте контакты.';
 
     createApp({
         delimiters: ['[[', ']]'],
@@ -40,7 +43,7 @@
                 wsConnected: false,
                 wsConnecting: false,
                 wsConnectingPromise: null,
-                wsQueue: [],
+                replyTimer: null,
                 pendingBotReplies: 0,
                 pendingLocalMessages: [],
                 historyLoaded: false,
@@ -111,57 +114,6 @@
             onLeadPhoneInput(e) {
                 this.leadForm.phone = this.formatPhone(e.target.value);
             },
-            getCsrfToken() {
-                const name = 'csrftoken=';
-                const decoded = decodeURIComponent(document.cookie || '');
-                const parts = decoded.split(';');
-                for (let i = 0; i < parts.length; i++) {
-                    const item = parts[i].trim();
-                    if (item.startsWith(name)) {
-                        return item.substring(name.length);
-                    }
-                }
-                return '';
-            },
-            getUtmData() {
-                const params = new URLSearchParams(window.location.search || '');
-                const utmData = {};
-                for (const [key, value] of params.entries()) {
-                    if (!key.startsWith('utm_')) continue;
-                    const normalizedValue = (value || '').trim();
-                    if (!normalizedValue) continue;
-                    utmData[key] = normalizedValue;
-                }
-                return utmData;
-            },
-            async submitFormPayload(formType, payload) {
-                let enrichedPayload = {
-                    ...payload,
-                    page_url: payload && payload.page_url ? payload.page_url : window.location.href,
-                };
-                if (window.BuyesTracker && typeof window.BuyesTracker.enrichPayload === 'function') {
-                    enrichedPayload = await window.BuyesTracker.enrichPayload(enrichedPayload);
-                }
-                if (!enrichedPayload.utm_data) {
-                    enrichedPayload.utm_data = this.getUtmData();
-                }
-                const response = await fetch('/send_form', {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'X-CSRFToken': this.getCsrfToken(),
-                    },
-                    credentials: 'same-origin',
-                    body: JSON.stringify({
-                        form_type: formType,
-                        payload: enrichedPayload,
-                    }),
-                });
-                if (!response.ok) {
-                    throw new Error('submit_failed');
-                }
-                return response.json();
-            },
             createMessage(from, text) {
                 this.messageCounter += 1;
                 return {
@@ -197,7 +149,7 @@
             },
             sendMessage(text, options = {}) {
                 const messageText = (typeof text === 'string' ? text : this.input).trim();
-                if (!messageText) return;
+                if (!messageText || this.isTyping) return;
 
                 if (window.BuyesTracker && typeof window.BuyesTracker.trackEvent === 'function') {
                     window.BuyesTracker.trackEvent('first_message_sent', {
@@ -229,64 +181,98 @@
                 try {
                     await this.sendWsMessage(text);
                 } catch (error) {
-                    // eslint-disable-next-line no-console
-                    console.error(error);
-                    this.isTyping = false;
-                    this.replyWithDelay('Сейчас не получается подключиться к консультанту. Попробуйте чуть позже.');
+                    this.finishBotReply();
+                    this.showLeadForm = true;
+                    this.pushMessage('bot', unavailableMessage);
                 }
             },
             async ensureSocket() {
-                if (this.wsConnected) return;
+                if (this.wsConnected && this.ws && this.ws.readyState === WebSocket.OPEN) return;
                 if (this.wsConnectingPromise) {
                     return this.wsConnectingPromise;
                 }
                 this.wsConnecting = true;
-                this.wsConnectingPromise = (async () => {
-                    const response = await fetch(this.tokenUrl, {
-                        method: 'GET',
-                        credentials: 'same-origin',
-                    });
-                    if (!response.ok) {
-                        throw new Error('token_request_failed');
+                const controller = new AbortController();
+                let timer;
+                let socket = null;
+                const attempt = new Promise((resolve, reject) => {
+                    const failConnection = (error) => {
+                        controller.abort();
+                        if (socket && this.ws === socket) {
+                            this.closeSocket();
+                        }
+                        reject(error);
+                    };
+                    timer = setTimeout(() => failConnection(new Error('ws_connect_timeout')), connectTimeoutMs);
+                    (async () => {
+                        try {
+                            const response = await fetch(this.tokenUrl, {
+                                method: 'GET',
+                                credentials: 'same-origin',
+                                signal: controller.signal,
+                            });
+                            if (!response.ok) throw new Error('token_request_failed');
+                            const data = await response.json();
+                            if (controller.signal.aborted) return;
+                            if (!data.ws_url || !data.token) throw new Error('token_missing');
+                            const url = data.ws_url.includes('?')
+                                ? `${data.ws_url}&token=${encodeURIComponent(data.token)}`
+                                : `${data.ws_url}?token=${encodeURIComponent(data.token)}`;
+                            socket = new WebSocket(url);
+                            this.ws = socket;
+                            socket.onopen = () => {
+                                if (this.ws !== socket) return;
+                                this.wsConnected = true;
+                                resolve();
+                            };
+                            socket.onmessage = (event) => {
+                                if (this.ws === socket) this.handleWsMessage(event);
+                            };
+                            socket.onerror = () => {
+                                if (this.ws !== socket) return;
+                                this.failBotReply();
+                                failConnection(new Error('ws_error'));
+                            };
+                            socket.onclose = () => {
+                                if (this.ws !== socket) return;
+                                this.ws = null;
+                                this.wsConnected = false;
+                                this.failBotReply();
+                                reject(new Error('ws_closed'));
+                            };
+                        } catch (error) {
+                            failConnection(error);
+                        }
+                    })();
+                });
+                this.wsConnectingPromise = attempt;
+                try {
+                    await attempt;
+                } finally {
+                    clearTimeout(timer);
+                    if (this.wsConnectingPromise === attempt) {
+                        this.wsConnectingPromise = null;
+                        this.wsConnecting = false;
                     }
-                    const data = await response.json();
-                    const wsUrl = data.ws_url;
-                    const token = data.token;
-                    if (!wsUrl || !token) {
-                        throw new Error('token_missing');
-                    }
-                    const url = wsUrl.includes('?')
-                        ? `${wsUrl}&token=${encodeURIComponent(token)}`
-                        : `${wsUrl}?token=${encodeURIComponent(token)}`;
-                    await new Promise((resolve, reject) => {
-                        const ws = new WebSocket(url);
-                        this.ws = ws;
-                        ws.onopen = () => {
-                            this.wsConnected = true;
-                            this.wsConnecting = false;
-                            resolve();
-                            this.flushWsQueue();
-                        };
-                        ws.onmessage = (event) => this.handleWsMessage(event);
-                        ws.onerror = () => {
-                            this.wsConnecting = false;
-                            reject(new Error('ws_error'));
-                        };
-                        ws.onclose = () => {
-                            this.wsConnected = false;
-                            this.wsConnecting = false;
-                            this.wsConnectingPromise = null;
-                            this.ws = null;
-                        };
-                    });
-                })();
-                return this.wsConnectingPromise;
-            },
-            flushWsQueue() {
-                while (this.wsConnected && this.wsQueue.length) {
-                    const payload = this.wsQueue.shift();
-                    this.ws.send(payload);
                 }
+            },
+            closeSocket() {
+                const socket = this.ws;
+                this.ws = null;
+                this.wsConnected = false;
+                if (socket) socket.close();
+            },
+            finishBotReply() {
+                clearTimeout(this.replyTimer);
+                this.replyTimer = null;
+                this.pendingBotReplies = 0;
+                this.isTyping = false;
+            },
+            failBotReply() {
+                if (!this.pendingBotReplies) return;
+                this.finishBotReply();
+                this.showLeadForm = true;
+                this.pushMessage('bot', unavailableMessage);
             },
             restoreHistory(items) {
                 const restored = [];
@@ -332,6 +318,13 @@
                             this.restoreHistory(parsed.messages);
                             return;
                         }
+                        if (parsed && parsed.type === 'error') {
+                            this.failBotReply();
+                            return;
+                        }
+                        if (parsed && ['ping', 'pong', 'typing', 'ack', 'connected'].includes(parsed.type)) {
+                            return;
+                        }
                         if (parsed && typeof parsed.text === 'string') {
                             reply = parsed.text;
                         } else if (parsed && typeof parsed.message === 'string') {
@@ -343,30 +336,23 @@
                         reply = event.data;
                     }
                 }
-                if (reply) {
+                if (reply.trim()) {
                     this.pushMessage('bot', reply);
-                }
-                this.pendingBotReplies = Math.max(0, this.pendingBotReplies - 1);
-                if (this.pendingBotReplies === 0) {
-                    this.isTyping = false;
+                    this.finishBotReply();
                 }
             },
             async sendWsMessage(text) {
                 await this.ensureSocket();
-                const payload = JSON.stringify({ text });
-                this.pendingBotReplies += 1;
-                if (this.wsConnected && this.ws) {
-                    this.ws.send(payload);
-                } else {
-                    this.wsQueue.push(payload);
+                if (!this.wsConnected || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
+                    throw new Error('ws_not_open');
                 }
-            },
-            replyWithDelay(text) {
-                this.isTyping = true;
-                setTimeout(() => {
-                    this.isTyping = false;
-                    this.pushMessage('bot', text);
-                }, 700 + Math.random() * 500);
+                const payload = JSON.stringify({ text });
+                this.pendingBotReplies = 1;
+                this.replyTimer = setTimeout(() => {
+                    this.failBotReply();
+                    this.closeSocket();
+                }, replyTimeoutMs);
+                this.ws.send(payload);
             },
             async submitLead() {
                 if (this.leadSending || this.leadSent) return;
@@ -376,15 +362,16 @@
                 }
                 this.leadSending = true;
                 try {
-                    await this.submitFormPayload('consultant_lead', {
+                    await window.submitBuyesForm('consultant_lead', {
+                        topic: 'Заявка из чата',
                         ...this.leadForm,
                         message: this.leadForm.comment || '',
-                        page: window.location.pathname,
                     });
                     this.leadSent = true;
                     this.pushMessage('bot', 'Спасибо! Мы получили заявку и свяжемся с вами в ближайшее рабочее время.');
                     this.showLeadForm = false;
                 } catch (error) {
+                    this.pushMessage('bot', 'Не удалось отправить заявку. Проверьте соединение и попробуйте ещё раз.');
                     // eslint-disable-next-line no-console
                     console.error(error);
                 } finally {
@@ -404,6 +391,8 @@
             this.scheduleNudge();
         },
         beforeUnmount() {
+            this.finishBotReply();
+            this.closeSocket();
             if (this.nudgeTimer) {
                 clearTimeout(this.nudgeTimer);
             }

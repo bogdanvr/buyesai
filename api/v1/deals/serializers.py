@@ -8,6 +8,7 @@ class DealSerializer(serializers.ModelSerializer):
     ACTIVE_TASK_STATUSES = {TaskStatus.TODO, TaskStatus.IN_PROGRESS}
     FAILED_STAGE_CODES = {"failed", "lost"}
     CLOSED_STAGE_CODES = {"won", *FAILED_STAGE_CODES}
+    open_tasks_count = serializers.IntegerField(read_only=True)
     client_name = serializers.CharField(source="client.name", read_only=True)
     lead_title = serializers.CharField(source="lead.title", read_only=True)
     source_name = serializers.CharField(source="source.name", read_only=True)
@@ -84,6 +85,7 @@ class DealSerializer(serializers.ModelSerializer):
         model = Deal
         fields = [
             "id",
+            "open_tasks_count",
             "title",
             "description",
             "source",

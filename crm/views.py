@@ -5,51 +5,20 @@ from django.conf import settings
 from django.contrib.admin.views.decorators import staff_member_required
 from django.http import FileResponse, Http404
 from django.shortcuts import render
+from django.views.decorators.csrf import ensure_csrf_cookie
 
-
-def _can_view_all_company_communications(user) -> bool:
-    if user is None or not getattr(user, "is_authenticated", False):
-        return False
-    if getattr(user, "is_superuser", False):
-        return True
-
-    role_values = []
-    assignments = getattr(user, "crm_user_role_assignments", None)
-    if assignments is not None:
-        for assignment in assignments.select_related("role").all():
-            role = getattr(assignment, "role", None)
-            if role is None:
-                continue
-            role_values.append(str(getattr(role, "code", "") or "").strip().lower())
-            role_values.append(str(getattr(role, "name", "") or "").strip().lower())
-
-    leadership_markers = (
-        "director",
-        "head",
-        "owner",
-        "admin",
-        "ceo",
-        "lead",
-        "руковод",
-        "директор",
-        "управ",
-        "супервайз",
-    )
-    return any(
-        marker in role_value
-        for role_value in role_values
-        for marker in leadership_markers
-    )
+from crm.permissions import can_view_all_company_communications
 
 
 @staff_member_required
+@ensure_csrf_cookie
 def crm_dashboard(request):
     return render(
         request,
         "crm.html",
         {
             "current_user_id": getattr(request.user, "id", None),
-            "current_user_can_view_all_communications": _can_view_all_company_communications(request.user),
+            "current_user_can_view_all_communications": can_view_all_company_communications(request.user),
         },
     )
 
@@ -58,6 +27,8 @@ def crm_dashboard(request):
 def crm_asset_fallback(request, asset_type: str, filename: str):
     allowed_assets = {
         ("js", "crm-app.js"),
+        ("js", "crm/collections.js"),
+        ("css", "crm-tailwind.css"),
         ("css", "crm.css"),
         ("js", "vendor/vue.global.prod.js"),
     }

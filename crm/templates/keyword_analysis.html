@@ -1,0 +1,125 @@
+<div class="grid items-start gap-5 xl:grid-cols-[320px_minmax(0,1fr)]">
+  <div class="space-y-5">
+    <form @submit.prevent="analyzeKeywordForm" class="rounded-2xl border border-crm-border bg-crm-panel p-5">
+      <h2 class="text-lg font-semibold text-white">От ключа к спросу</h2>
+      <p class="mt-2 text-sm text-crm-muted">Wordstat собирает запросы и ассоциации. AI выделяет коммерческий спрос и группирует потребности бизнеса.</p>
+      <fieldset :disabled="keywordBusy || keywordDetailBusy" class="mt-5 space-y-4 disabled:opacity-60">
+        <label class="block text-sm">Основной ключ
+          <input v-model="keywordForm.seed" required maxlength="200" placeholder="Например, внедрение CRM" class="mt-1 w-full rounded-xl border border-crm-border bg-crm-bg px-3 py-2 outline-none focus:border-crm-accent" />
+        </label>
+        <label class="block text-sm">Что продаёт бизнес и кому
+          <textarea v-model="keywordForm.business" maxlength="2000" rows="3" placeholder="Услуги, целевые отрасли, ограничения" class="mt-1 w-full rounded-xl border border-crm-border bg-crm-bg px-3 py-2 outline-none focus:border-crm-accent"></textarea>
+        </label>
+        <div class="grid grid-cols-2 gap-3">
+          <label class="block text-sm">Коды регионов
+            <input v-model="keywordForm.regions" placeholder="213, 2" class="mt-1 w-full rounded-xl border border-crm-border bg-crm-bg px-3 py-2 outline-none focus:border-crm-accent" />
+          </label>
+          <label class="block text-sm">Основных фраз
+            <input v-model="keywordForm.limit" type="number" min="10" max="60" required class="mt-1 w-full rounded-xl border border-crm-border bg-crm-bg px-3 py-2 outline-none focus:border-crm-accent" />
+          </label>
+        </div>
+        <p class="text-xs text-crm-muted">Пустые регионы — все. Дополнительно собираются до 20 ассоциаций. Набор ограничен выбранным числом фраз.</p>
+        <details class="text-sm">
+          <summary class="cursor-pointer text-crm-accent">Свои запросы и экономика</summary>
+          <div class="mt-3 space-y-3">
+            <label class="block">До 20 запросов, по одному на строку
+              <textarea v-model="keywordForm.queriesText" rows="4" placeholder="внедрение CRM для производства;150" class="mt-1 w-full rounded-xl border border-crm-border bg-crm-bg px-3 py-2 outline-none focus:border-crm-accent"></textarea>
+            </label>
+            <p class="text-xs text-crm-muted">Формат: запрос;CPC. Стоимость клика необязательна. Для фразы из Wordstat добавится CPC. Все суммы — в одной валюте.</p>
+            <label class="block">Средний чек
+              <input v-model="keywordForm.average_order_value" type="number" min="0" max="1000000000000" step="any" class="mt-1 w-full rounded-xl border border-crm-border bg-crm-bg px-3 py-2 outline-none focus:border-crm-accent" />
+            </label>
+            <label class="block">Маржа, %
+              <input v-model="keywordForm.margin_percent" type="number" min="0" max="100" step="any" class="mt-1 w-full rounded-xl border border-crm-border bg-crm-bg px-3 py-2 outline-none focus:border-crm-accent" />
+            </label>
+            <label class="block">Конверсия из клика в оплату, %
+              <input v-model="keywordForm.conversion_percent" type="number" min="0" max="100" step="any" class="mt-1 w-full rounded-xl border border-crm-border bg-crm-bg px-3 py-2 outline-none focus:border-crm-accent" />
+            </label>
+            <p class="text-xs text-crm-muted">Чек, маржа и конверсия применяются ко всем ключам. Без них используется предварительная оценка AI.</p>
+          </div>
+        </details>
+        <button type="submit" class="w-full rounded-xl bg-crm-accent px-4 py-3 font-semibold text-white hover:bg-crm-accentHover">[[ keywordBusy ? 'Сбор и анализ…' : 'Собрать и проанализировать' ]]</button>
+      </fieldset>
+      <p v-if="keywordBusy" role="status" aria-live="polite" class="mt-3 text-sm text-crm-muted">Запрашиваем Wordstat и анализируем фразы. Обработка может занять до двух минут.</p>
+      <p v-if="keywordError" role="alert" class="mt-3 text-sm text-red-300">[[ keywordError ]]</p>
+    </form>
+    <div class="rounded-2xl border border-crm-border bg-crm-panel p-5">
+      <h2 class="font-semibold text-white">Мои анализы</h2>
+      <p v-if="keywordHistoryBusy" role="status" class="mt-3 text-sm text-crm-muted">Загрузка истории…</p>
+      <p v-else-if="!keywordHistory.length" class="mt-3 text-sm text-crm-muted">Здесь появятся сохранённые результаты.</p>
+      <button v-for="item in keywordHistory" :key="item.id" type="button" @click="openKeywordAnalysis(item.id)" :disabled="keywordBusy || keywordDetailBusy" :class="keywordAnalysis?.id === item.id ? 'border-crm-accent' : 'border-crm-border'" class="mt-3 block w-full rounded-xl border px-3 py-2 text-left disabled:opacity-50">
+        <span class="block break-words text-sm text-white">[[ item.seed ]]</span>
+        <span class="text-xs text-crm-muted">[[ new Date(item.created_at).toLocaleString('ru-RU') ]] · [[ item.summary.commercial || 0 ]] коммерческих</span>
+      </button>
+      <button v-if="keywordHistoryNext" type="button" @click="loadKeywordHistory(true)" :disabled="keywordHistoryBusy" class="mt-3 text-sm text-crm-accent">Загрузить ещё</button>
+    </div>
+  </div>
+  <div class="min-w-0 space-y-5">
+    <div class="rounded-2xl border border-amber-400/30 bg-amber-400/10 px-5 py-4 text-sm text-amber-100">
+      В документации Яндекса на 28.11.2026 указано ограничение: статистика после 07.10.2026 недоступна.
+      <a href="https://aistudio.yandex.ru/ru/docs/search-api/concepts/wordstat" target="_blank" rel="noopener noreferrer" class="underline">Проверить статус Wordstat</a>.
+      Частотность отражает данные API; дата загрузки не означает актуальность статистики.
+    </div>
+    <p v-if="keywordDetailBusy" role="status" class="text-sm text-crm-muted">Открываем анализ…</p>
+    <template v-if="keywordAnalysis">
+      <div class="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h2 class="break-words text-2xl font-semibold text-white">[[ keywordAnalysis.seed ]]</h2>
+          <p class="mt-2 text-sm text-crm-muted">Загружено [[ new Date(keywordAnalysis.created_at).toLocaleString('ru-RU') ]] · [[ keywordAnalysis.result.summary.total ]] запросов · [[ keywordAnalysis.result.summary.commercial ]] коммерческих · [[ keywordAnalysis.result.summary.excluded ]] исключено</p>
+        </div>
+        <a :href="`/api/v1/keyword-analyses/${keywordAnalysis.id}/export/`" class="rounded-xl border border-crm-border px-4 py-2 text-sm text-white hover:border-crm-accent">Скачать CSV</a>
+      </div>
+      <nav aria-label="Результаты анализа" class="flex flex-wrap gap-2">
+        <button v-for="tab in keywordTabs" :key="tab.key" @click="keywordTab = tab.key" type="button" :aria-pressed="keywordTab === tab.key" :class="keywordTab === tab.key ? 'border-crm-accent bg-crm-accent/20 text-white' : 'border-crm-border text-crm-muted'" class="rounded-xl border px-3 py-2 text-sm">[[ tab.label ]]</button>
+      </nav>
+      <div v-if="keywordTab === 'commercial' || keywordTab === 'excluded'" class="overflow-x-auto rounded-2xl border border-crm-border bg-crm-panel">
+        <table class="w-full text-left text-sm">
+          <thead class="bg-crm-panelSoft text-xs text-crm-muted"><tr>
+            <th class="px-4 py-3">Запрос и намерение</th><th class="px-4 py-3">Кластер</th><th class="px-4 py-3">Частотность</th><th class="px-4 py-3">Приоритет AI</th><th class="px-4 py-3">Экономика</th>
+          </tr></thead>
+          <tbody>
+            <tr v-for="row in keywordRows" :key="row.phrase" class="border-t border-crm-border align-top">
+              <td class="min-w-[240px] px-4 py-4"><div class="font-medium text-white">[[ row.phrase ]]</div><div class="mt-1 text-xs text-crm-accent">[[ keywordIntentLabel(row.intent) ]]</div><div class="mt-2 text-xs text-crm-muted">[[ row.reason ]]</div><div class="mt-2 text-xs text-crm-muted">[[ keywordSourceLabel(row.source) ]]</div></td>
+              <td class="min-w-[180px] px-4 py-4"><div>[[ row.service || '—' ]]</div><div class="mt-1 text-xs text-crm-muted">[[ row.industry || 'Отрасль не определена' ]]</div><div class="mt-1 text-xs text-crm-muted">[[ row.need ]]</div></td>
+              <td class="px-4 py-4 tabular-nums">[[ row.frequency ?? '—' ]]</td>
+              <td class="px-4 py-4"><span class="font-semibold text-white">[[ row.score ]]/100</span><div class="mt-1 text-xs text-crm-muted">Релевантность [[ row.relevance ]]/5<br>Ценность [[ row.business_value ]]/5<br>Конкретность [[ row.specificity ]]/5</div></td>
+              <td class="min-w-[170px] px-4 py-4 text-xs"><div>CPC: [[ row.cpc ?? '—' ]]</div><div class="mt-1">Безубыточный CPC: [[ row.break_even_cpc ?? '—' ]]</div><div class="mt-2" :class="row.profit_per_click != null && row.profit_per_click < 0 ? 'text-red-300' : 'text-crm-muted'">Прибыль/клик: [[ row.profit_per_click ?? 'недостаточно данных' ]]</div></td>
+            </tr>
+            <tr v-if="!keywordRows.length"><td colspan="5" class="px-5 py-10 text-center text-crm-muted">[[ search ? 'Нет запросов по вашему фильтру.' : 'В этой группе нет запросов.' ]]</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div v-else-if="keywordTab === 'clusters'" class="space-y-4">
+        <label class="block text-sm">Группировать по
+          <select v-model="keywordDimension" class="ml-2 rounded-xl border border-crm-border bg-crm-panel px-3 py-2"><option value="service">Услугам</option><option value="industry">Отраслям</option><option value="need">Потребностям бизнеса</option><option value="related_direction">Смежным направлениям</option></select>
+        </label>
+        <article v-for="cluster in keywordAnalysis.result.clusters[keywordDimension]" :key="cluster.name" class="rounded-2xl border border-crm-border bg-crm-panel p-5">
+          <h3 class="font-semibold text-white">[[ cluster.name ]] <span class="text-xs font-normal text-crm-muted">· [[ cluster.count ]] запросов · приоритет [[ cluster.score ]]/100</span></h3>
+          <ul class="mt-3 space-y-1 text-sm text-crm-muted"><li v-for="phrase in cluster.phrases" :key="phrase">[[ phrase ]]</li></ul>
+        </article>
+        <p v-if="!keywordAnalysis.result.clusters[keywordDimension].length" class="text-sm text-crm-muted">В выбранном наборе коммерческие кластеры не найдены.</p>
+      </div>
+      <div v-else-if="keywordTab === 'niches'" class="space-y-4">
+        <p class="text-sm text-crm-muted">Гипотезы специализации по конкретным услугам, отраслям и задачам. Конкуренция и размер рынка не измерены.</p>
+        <article v-for="niche in keywordAnalysis.result.niches" :key="JSON.stringify([niche.service, niche.industry, niche.need])" class="rounded-2xl border border-crm-border bg-crm-panel p-5">
+          <h3 class="font-semibold text-white">[[ niche.service ]] · [[ niche.industry ]]</h3>
+          <p class="mt-2 text-sm">[[ niche.need ]] · приоритет [[ niche.score ]]/100</p>
+          <ul class="mt-3 space-y-1 text-sm text-crm-muted"><li v-for="phrase in niche.phrases" :key="phrase">[[ phrase ]]</li></ul>
+        </article>
+        <p v-if="!keywordAnalysis.result.niches.length" class="text-sm text-crm-muted">В этом наборе недостаточно признаков узкой коммерческой ниши.</p>
+      </div>
+      <div v-else-if="keywordTab === 'negatives'" class="rounded-2xl border border-crm-border bg-crm-panel p-5">
+        <a :href="`/api/v1/keyword-analyses/${keywordAnalysis.id}/export/?kind=negatives`" class="text-sm text-crm-accent underline">Скачать минус-фразы CSV</a>
+        <p class="mt-3 text-sm text-crm-muted">Кандидаты в минус-слова и фразы из исключённых запросов. Проверьте их и тип соответствия перед загрузкой в рекламу.</p>
+        <ul class="mt-4 space-y-2 text-sm"><li v-for="phrase in keywordAnalysis.result.negative_phrases" :key="phrase">[[ phrase ]]</li></ul>
+        <p v-if="!keywordAnalysis.result.negative_phrases.length" class="mt-3 text-sm text-crm-muted">Безопасные кандидаты не найдены.</p>
+        <details v-if="keywordAnalysis.result.negative_conflicts.length" class="mt-4 text-sm text-amber-100"><summary class="cursor-pointer">Отклонённые кандидаты: [[ keywordAnalysis.result.negative_conflicts.length ]]</summary><p class="mt-2">Эти фразы могут пересекаться с коммерческими запросами, основным ключом или отсутствуют в исключённом запросе.</p><ul class="mt-2"><li v-for="phrase in keywordAnalysis.result.negative_conflicts" :key="phrase">[[ phrase ]]</li></ul></details>
+      </div>
+      <details class="rounded-2xl border border-crm-border p-4 text-sm text-crm-muted"><summary class="cursor-pointer">Как рассчитан рейтинг и что означают данные</summary><p class="mt-3">[[ keywordAnalysis.result.methodology ]]</p><p class="mt-3">[[ keywordAnalysis.result.source.frequency_note ]]</p><p class="mt-3">Модель: [[ keywordAnalysis.result.source.model ]] · Регионы: [[ keywordAnalysis.result.source.regions.join(', ') || 'Все' ]]</p></details>
+    </template>
+    <div v-else class="rounded-2xl border border-crm-border bg-crm-panel px-6 py-16 text-center">
+      <h2 class="text-xl font-semibold text-white">Найдите коммерческие направления</h2>
+      <p class="mx-auto mt-3 max-w-lg text-sm text-crm-muted">Введите основной ключ и опишите бизнес. Результат покажет запросы с намерением купить, смежные услуги, узкие ниши и причины исключения нецелевого спроса.</p>
+    </div>
+  </div>
+</div>

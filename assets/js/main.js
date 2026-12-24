@@ -8,7 +8,8 @@ createApp({
             name: '',
             phone: '',
             company: '',
-            direction: 'Отдел продаж',
+            direction: '',
+            heroError: false,
             isSending: false,
             sent: false,
             heroTriedSubmit: false,
@@ -26,18 +27,13 @@ createApp({
             lastCompanySuggestionSelectionKey: '',
             lastCompanySuggestionSelectionAt: 0,
             selectedCompanyData: null,
-            quizForm: {
-                industry: '',
-                teamSize: '',
-                department: '',
-                pain: '',
-                turnover: '',
-                phone: '',
-            },
-            isSendingQuiz: false,
-            quizSent: false,
-            quizTriedSubmit: false,
-            isDiscussOpen: false,
+            activeCase: 'sales',
+            volume: 1000,
+            minutes: 10,
+            share: 30,
+            estimate: null,
+            planError: false,
+            discussError: false,
             discussTopic: '',
             PlanForm: {
                 name: '',
@@ -80,6 +76,11 @@ createApp({
             this.handleOutsideClick(event);
         };
         document.addEventListener('click', this.outsideClickHandler);
+        const {page, topic} = document.getElementById('app').dataset;
+        if (page === 'case' || page === 'solution') {
+            this.track(page + '_viewed', topic);
+        }
+        this.$refs.heroForm?.addEventListener('input', () => this.track('form_started', 'hero'), { once: true });
     },
     beforeUnmount() {
         if (this.outsideClickHandler) {
@@ -111,54 +112,14 @@ createApp({
         }
     },
     computed: {
-        heroPhoneDigits() {
-            return (this.phone || '').replace(/\D/g, '');
-        },
-        isHeroNameValid() {
-            return !!(this.name || '').trim();
-        },
         isHeroPhoneValid() {
-            return this.heroPhoneDigits.length === 11;
+            return (this.phone || '').replace(/\D/g, '').length === 11;
         },
-        isHeroCompanyValid() {
-            return !!(this.company || '').trim();
+        totalHours() {
+            return (this.volume * this.minutes / 60).toLocaleString('ru-RU', {maximumFractionDigits: 2});
         },
-        isHeroDirectionValid() {
-            return !!(this.direction || '').trim();
-        },
-        isHeroFormValid() {
-            return !!(this.isHeroNameValid && this.isHeroCompanyValid && this.isHeroDirectionValid && this.isHeroPhoneValid);
-        },
-        heroSubmitLabel() {
-            if (this.sent) return 'Отправлено';
-            return this.isSending ? 'Отправляем...' : 'Получить AI-стратегию';
-        },
-        isQuizIndustryValid() {
-            return !!(this.quizForm.industry || '').trim();
-        },
-        isQuizTeamSizeValid() {
-            const teamSize = String(this.quizForm.teamSize || '').trim();
-            const teamSizeNum = Number.parseInt(teamSize, 10);
-            return !!(teamSize && Number.isFinite(teamSizeNum) && teamSizeNum > 0);
-        },
-        isQuizDepartmentValid() {
-            return !!(this.quizForm.department || '').trim();
-        },
-        isQuizPainValid() {
-            return !!(this.quizForm.pain || '').trim();
-        },
-        quizPhoneDigits() {
-            return (this.quizForm.phone || '').replace(/\D/g, '');
-        },
-        isQuizPhoneValid() {
-            return this.quizPhoneDigits.length === 11;
-        },
-        isQuizFormValid() {
-            return !!(this.isQuizIndustryValid && this.isQuizTeamSizeValid && this.isQuizDepartmentValid && this.isQuizPainValid && this.isQuizPhoneValid);
-        },
-        quizSubmitLabel() {
-            if (this.quizSent) return 'Отправлено';
-            return this.isSendingQuiz ? 'Отправляем...' : 'Получить расчёт и дорожную карту';
+        hours() {
+            return (this.volume * this.minutes * this.share / 6000).toLocaleString('ru-RU', {maximumFractionDigits: 2});
         },
         discussModalTitle() {
             return this.discussTopic || 'Внедрение AI под вашу задачу';
@@ -180,6 +141,9 @@ createApp({
         },
     },
     methods: {
+        track(event, label) {
+            window.BuyesTracker?.trackEvent(event, { label }).catch(() => {});
+        },
         formatPhone(raw) {
             let digits = (raw || '').replace(/\D/g, '');
         
@@ -222,31 +186,6 @@ createApp({
             this.setByPath(path, formatted);
           },
 
-          getCsrfToken() {
-            const name = 'csrftoken=';
-            const decoded = decodeURIComponent(document.cookie || '');
-            const parts = decoded.split(';');
-            for (let i = 0; i < parts.length; i++) {
-                const item = parts[i].trim();
-                if (item.startsWith(name)) {
-                    return item.substring(name.length);
-                }
-            }
-            return '';
-          },
-
-          getUtmData() {
-            const params = new URLSearchParams(window.location.search || '');
-            const utmData = {};
-            for (const [key, value] of params.entries()) {
-                if (!key.startsWith('utm_')) continue;
-                const normalizedValue = (value || '').trim();
-                if (!normalizedValue) continue;
-                utmData[key] = normalizedValue;
-            }
-            return utmData;
-          },
-
           getItemValue(item) {
             return String((item && item.value) || '').trim();
           },
@@ -268,42 +207,6 @@ createApp({
               return event.changedTouches[0].clientY;
             }
             return null;
-          },
-
-          async submitFormPayload(formType, payload) {
-            let enrichedPayload = {
-                ...payload,
-                page_url: payload && payload.page_url ? payload.page_url : window.location.href,
-            };
-            if (window.BuyesTracker && typeof window.BuyesTracker.enrichPayload === 'function') {
-                enrichedPayload = await window.BuyesTracker.enrichPayload(enrichedPayload);
-            }
-            if (!enrichedPayload.utm_data) {
-                enrichedPayload.utm_data = this.getUtmData();
-            }
-            const response = await fetch('/send_form', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'X-CSRFToken': this.getCsrfToken(),
-                },
-                credentials: 'same-origin',
-                body: JSON.stringify({
-                    form_type: formType,
-                    payload: enrichedPayload,
-                }),
-            });
-            if (!response.ok) {
-                let details = '';
-                try {
-                    const err = await response.json();
-                    details = err && err.error ? `: ${err.error}` : '';
-                } catch (_) {
-                    details = '';
-                }
-                throw new Error(`submit_failed${details}`);
-            }
-            return response.json();
           },
 
           normalizeSelectedCompanyData(item, fallbackName = '') {
@@ -887,7 +790,9 @@ createApp({
         async submitHeroForm() {
             if (this.isSending || this.sent) return;
             this.heroTriedSubmit = true;
-            if (!this.isHeroFormValid) {
+            this.heroError = false;
+            if (!this.isHeroPhoneValid) {
+                document.getElementById('hero-phone').focus();
                 return;
             }
             const name = this.name.trim();
@@ -897,116 +802,93 @@ createApp({
             const direction = (this.direction || '').trim();
             this.isSending = true;
             try {
-                await this.submitFormPayload('hero', {
+                await window.submitBuyesForm('hero', {
                     name,
                     phone,
                     company,
                     ...companyPayload,
                     direction,
-                    page: window.location.pathname,
                 });
                 this.sent = true;
                 this.heroTriedSubmit = false;
             } catch (e) {
+                this.heroError = true;
                 console.error(e);
             } finally {
                 this.isSending = false;
             }
         },
-        async submitQuiz() {
-            if (this.isSendingQuiz || this.quizSent) return;
-            this.quizTriedSubmit = true;
-            if (!this.isQuizFormValid) {
-                return;
-            }
-            this.isSendingQuiz = true;
-            try {
-                await this.submitFormPayload('quiz', {
-                    ...this.quizForm,
-                    page: window.location.pathname,
-                });
-                this.quizSent = true;
-                this.quizTriedSubmit = false;
-                this.quizForm = { industry: '', teamSize: '', department: '', pain: '', turnover: '', phone: '' };
-            } catch (e) {
-                console.error(e);
-            } finally {
-                this.isSendingQuiz = false;
-            }
-        },
         async submitPlanForm() {
             if (this.isSendingPlan || this.planSent) return;
+            this.planError = false;
             this.planTriedSubmit = true;
             if (!this.isPlanPhoneValid) {
+                document.getElementById('plan-phone').focus();
                 return;
             }
             this.isSendingPlan = true;
             try {
-                await this.submitFormPayload('plan', {
+                await window.submitBuyesForm('plan', {
                     ...this.PlanForm,
                     ...this.buildCompanyPayload(this.PlanForm.company, null),
                     message: this.PlanForm.comment || '',
-                    page: window.location.pathname,
                 });
                 this.planSent = true;
                 this.planTriedSubmit = false;
                 this.PlanForm = { name: '', phone: '', company: '', comment: '' };
             } catch (e) {
+                this.planError = true;
                 console.error(e);
             } finally {
                 this.isSendingPlan = false;
             }
         },
-        openDiscuss(topic) {
-            this.discussTopic = topic || '';
-            this.isDiscussOpen = true;
+        openDiscuss(topic, includeEstimate = false) {
+            if (this.isSendingDiscuss) return;
+            this.discussTopic = topic;
             this.discussSent = false;
-            this.isSendingDiscuss = false;
+            this.discussError = false;
             this.discussTriedSubmit = false;
+            this.estimate = includeEstimate ? {
+                operations: this.volume,
+                minutes: this.minutes,
+                percent: this.share,
+                hours: this.hours,
+            } : null;
+            this.$nextTick(() => this.$refs.discussDialog.showModal());
+            this.track('form_started', topic);
         },
         closeDiscuss() {
-            this.isDiscussOpen = false;
+            this.$refs.discussDialog.close();
         },
 
         async submitDiscuss() {
-            if (this.isSendingDiscuss) return;
+            if (this.isSendingDiscuss || this.discussSent) return;
+            this.discussError = false;
             this.discussTriedSubmit = true;
             if (!this.isDiscussPhoneValid) {
+                document.getElementById('discuss-phone').focus();
                 return;
             }
             this.isSendingDiscuss = true;
             try {
-                await this.submitFormPayload('discuss', {
+                await window.submitBuyesForm('discuss', {
                     ...this.discussForm,
                     ...this.buildCompanyPayload(this.discussForm.company, this.selectedDiscussCompanyData),
                     topic: this.discussTopic,
+                    estimate: this.estimate,
                     message: this.discussForm.comment || '',
-                    page: window.location.pathname,
                 });
                 this.discussSent = true;
                 this.discussTriedSubmit = false;
                 this.discussForm = { name: '', phone: '', company: '', comment: '' };
                 this.selectedDiscussCompanyData = null;
             } catch (e) {
+                this.discussError = true;
                 console.error(e);
             } finally {
                 this.isSendingDiscuss = false;
-                this.closeDiscuss()
             }
         },
     }
-}).mount('#app');   // ← важный момент: элемент с id="app"
-
-// скрываем прелоадер, когда вся страница загрузилась
-window.addEventListener('load', () => {
-    const preloader = document.getElementById('preloader');
-    if (!preloader) return;
-
-    preloader.classList.add('preloader-hide');
-    // полностью убираем из DOM после анимации
-    setTimeout(() => {
-        if (preloader && preloader.parentNode) {
-            preloader.parentNode.removeChild(preloader);
-        }
-    }, 400); // время = transition в CSS
-});
+}).mount('#app');

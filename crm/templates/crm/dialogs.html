@@ -1,0 +1,55 @@
+<dialog ref="convert" class="crm-dialog" aria-label="Конвертация лида">
+  <form method="dialog">
+    <h2>Конвертировать лид в сделку?</h2>
+    <p class="my-4 break-words">[[ conversionLead?.name ]] · [[ conversionLead?.company ]]</p>
+    <button autofocus class="crm-action">Отмена</button>
+    <button class="crm-action" @click="onStatusChipClick(conversionLead, true)">Конвертировать</button>
+  </form>
+</dialog>
+<dialog ref="filters" class="crm-dialog" aria-label="Фильтры" @close="filterDraft = null">
+  <form v-if="filterDraft" class="flex flex-col max-h-[85dvh]" @submit.prevent="applyFilters">
+    <h2 class="font-semibold mb-3">Фильтры · [[ currentSectionTitle ]]</h2>
+    <div class="overflow-auto space-y-3">
+      <fieldset>
+        <legend>[[ activeSection === 'touches' ? 'Направление' : 'Статус' ]]</legend>
+        <label v-for="o in statusFilterOptions" :key="o.value"><input type="checkbox" v-model="filterDraft.statuses" :value="o.value"> [[ o.label ]]</label>
+      </fieldset>
+      <template v-if="['tasks','deals','touches'].includes(activeSection)">
+        <label>Поиск компании <input type="search" v-model="lookupText" @input="lookupCompanies()" placeholder="Название или ИНН"></label>
+        <p v-if="relationError" role="alert">[[ relationError ]]</p>
+        <div class="max-h-40 overflow-auto">
+          <label v-if="activeSection === 'deals'"><input type="radio" v-model="filterDraft.company" value=""> Все компании</label>
+          <label v-for="c in lookupResults" :key="c.id">
+            <input v-if="activeSection === 'deals'" type="radio" v-model="filterDraft.company" :value="String(c.id)">
+            <input v-else type="checkbox" v-model="filterDraft.companies" :value="String(c.id)">
+            [[ c.name ]]
+          </label>
+          <button type="button" v-if="lookupNext" :disabled="lookupBusy" class="crm-action" @click="lookupCompanies(true)">Ещё компании</button>
+        </div>
+        <label v-if="activeSection !== 'deals'">Сделка
+          <select v-model="filterDraft.deal">
+            <option value="">Все сделки</option>
+            <option v-for="d in datasets.deals" :key="d.id" :value="String(d.id)">[[ d.name ]] · [[ d.company ]]</option>
+          </select>
+        </label>
+        <div v-if="filterConflict" role="alert">Сделка относится к другой компании. <button type="button" class="crm-action" @click="filterDraft.deal = ''">Снять сделку</button></div>
+      </template>
+      <template v-if="activeSection === 'tasks'">
+        <label>Срок
+          <select v-model="filterDraft.due">
+            <option value="">Любой срок</option><option value="overdue">Просрочено</option>
+            <option value="today">Осталось до конца дня</option><option value="undated">Без срока</option>
+          </select>
+        </label>
+        <fieldset><legend>Категории</legend>
+          <label v-for="o in taskCategoryFilterOptions" :key="o.value"><input type="checkbox" v-model="filterDraft.categories" :value="o.value"> [[ o.label ]]</label>
+        </fieldset>
+      </template>
+    </div>
+    <div class="crm-tools">
+      <button type="button" class="crm-action" @click="$refs.filters.close()">Отмена</button>
+      <button type="button" class="crm-action" @click="filterDraft = {reset:true, statuses:[], companies:[], company:'', deal:'', categories:[], due:''}">Сбросить всё</button>
+      <button type="submit" class="crm-action" :disabled="filterConflict">Применить</button>
+    </div>
+  </form>
+</dialog>

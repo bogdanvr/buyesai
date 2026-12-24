@@ -1,0 +1,4 @@
+{% load static %}
+<div class="art">
+    <img src="{% static 'img/' %}{{ scene }}.webp" width="1200" height="800" alt="" {% if page == 'index' %}loading="lazy"{% endif %}>
+</div>

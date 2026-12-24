@@ -1,0 +1,532 @@
+        <div v-else class="crm-list" :data-section="activeSection">
+          <div class="crm-tools">
+            <button type="button" class="crm-action" @click="openFilters"><svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" aria-hidden="true"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>Фильтры ([[ activeFilterRows.length + Number(!!dueBucket && activeSection === 'tasks') + Number(withoutTasks && activeSection === 'deals') ]])</button>
+            <template v-if="activeSection === 'tasks'">
+              <button type="button" v-for="(label,key) in {overdue:'Просрочено', today:'Сегодня', undated:'Без срока'}" :key="key"
+                :title="key === 'today' ? 'Осталось до конца дня' : label" :aria-pressed="dueBucket === key" class="crm-action" @click="dueBucket = dueBucket === key ? '' : key">[[ label ]]</button>
+            </template>
+            <button v-if="activeSection === 'deals'" class="crm-action" :aria-pressed="withoutTasks" @click="withoutTasks = !withoutTasks">Без открытых задач</button>
+            <button class="crm-filter-tag" v-for="row in activeFilterRows" :key="row.key"
+                    :title="'Снять фильтр по ' + row.fieldLabel + ' · ' + row.valueLabel" @click="clearActiveFilter(row.key)">
+              <span>[[ row.valueLabel ]]</span> ×
+            </button>
+            <button class="crm-clear" v-if="search || activeFilterRows.length || activeStatsQuickFilter || (activeSection === 'tasks' && dueBucket) || (activeSection === 'deals' && withoutTasks)" @click="resetList">Сбросить всё</button>
+            <span class="text-sm text-crm-muted" role="status" v-if="activeSectionCollectionState.loaded">Показано [[ filteredItems.length ]] из [[ activeSectionCollectionState.count ]]</span>
+          </div>
+          <div v-if="activeSectionCollectionState.error" role="alert" class="px-4 py-2">Не удалось загрузить список. [[ activeSectionCollectionState.error ]]
+            <button class="crm-action" @click="activeSectionCollectionState.next && !activeSectionCollectionState.refreshError ? loadNextPageForActiveSection() : reloadActiveSection()">Повторить</button>
+          </div>
+          <div
+            class="crm-columns hidden lg:grid items-center border-b border-crm-border bg-crm-panelSoft text-crm-muted text-xs uppercase tracking-[0.16em]"
+            :class="activeSection === 'companies' ? 'grid-cols-[72px_1.2fr_1fr_1fr_1fr_120px_160px]' : (activeSection === 'deals' ? 'grid-cols-[72px_1.2fr_1fr_160px_150px_150px_110px_160px]' : (activeSection === 'tasks' ? 'grid-cols-[72px_1.15fr_0.9fr_1fr_1fr_1fr_160px]' : (activeSection === 'touches' ? 'grid-cols-[72px_1.15fr_1fr_1fr_140px_160px_160px]' : 'grid-cols-[72px_1.3fr_1fr_1fr_1fr_160px]')))"
+          >
+            <div class="px-4 py-4">ID</div>
+            <div class="px-4 py-4">[[ {leads:'Лид', companies:'Название', contacts:'Контакт', tasks:'Задача', deals:'Сделка', touches:'Касание'}[activeSection] ]]</div>
+            <div v-if="activeSection === 'tasks'" class="px-4 py-4 relative" data-task-category-filter>
+              <button
+                type="button"
+                class="inline-flex items-center gap-1 hover:text-white transition"
+                @click.stop="toggleTaskCategoryFilter"
+              >
+                <span>Тип</span>
+                <span class="text-[10px]">[[ showTaskCategoryFilter ? '▲' : '▼' ]]</span>
+              </button>
+              <div
+                v-if="showTaskCategoryFilter"
+                class="absolute left-2 top-[calc(100%+6px)] z-20 w-64 rounded-xl border border-crm-border bg-crm-panel shadow-panel p-3"
+                @click.stop
+              >
+                <div class="text-[11px] uppercase tracking-[0.12em] text-crm-muted">Фильтр категорий задач</div>
+                <div class="mt-2 max-h-56 overflow-auto space-y-2">
+                  <label v-for="option in taskCategoryFilterOptions" :key="option.value" class="flex items-center gap-2 text-sm text-crm-text">
+                    <input
+                      type="checkbox"
+                      class="w-4 h-4 rounded border-crm-border bg-transparent"
+                      :checked="selectedTaskCategoryFilters.includes(option.value)"
+                      @change="toggleTaskCategoryFilterValue(option.value)"
+                    />
+                    <span>[[ option.label ]]</span>
+                  </label>
+                  <div v-if="!taskCategoryFilterOptions.length" class="text-sm text-crm-muted">
+                    Нет категорий задач.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  class="mt-3 text-xs text-crm-muted hover:text-white underline underline-offset-4"
+                  @click="clearTaskCategoryFilter"
+                >
+                  Сбросить фильтр
+                </button>
+              </div>
+            </div>
+            <div v-if="activeSection === 'deals'" class="px-4 py-4 relative" data-deal-company-filter>
+              <button
+                type="button"
+                class="inline-flex items-center gap-1 hover:text-white transition"
+                @click.stop="toggleDealCompanyFilter"
+              >
+                <span>Компания</span>
+                <span class="text-[10px]">[[ showDealCompanyFilter ? '▲' : '▼' ]]</span>
+              </button>
+              <div
+                v-if="showDealCompanyFilter"
+                class="absolute left-2 top-[calc(100%+6px)] z-20 w-64 rounded-xl border border-crm-border bg-crm-panel shadow-panel p-3"
+                @click.stop
+              >
+                <div class="text-[11px] uppercase tracking-[0.12em] text-crm-muted">Фильтр компаний</div>
+                <div class="mt-2 max-h-56 overflow-auto space-y-2">
+                  <button
+                    v-for="option in dealCompanyFilterOptions"
+                    :key="option.value"
+                    type="button"
+                    class="block w-full rounded-lg px-2 py-1.5 text-left text-sm transition"
+                    :class="String(dealCompanyFilterId || '') === String(option.value) ? 'bg-white/10 text-white' : 'text-crm-text hover:bg-white/5'"
+                    @click="setDealCompanyFilter(option.value, option.label)"
+                  >
+                    [[ option.label ]]
+                  </button>
+                  <div v-if="!dealCompanyFilterOptions.length" class="text-sm text-crm-muted">
+                    Нет компаний в сделках.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  class="mt-3 text-xs text-crm-muted hover:text-white underline underline-offset-4"
+                  @click="clearDealCompanyFilter"
+                >
+                  Сбросить фильтр
+                </button>
+              </div>
+            </div>
+            <div v-else-if="activeSection !== 'tasks' && activeSection !== 'touches'" class="px-4 py-4">Компания</div>
+            <div v-else-if="activeSection === 'tasks'" class="px-4 py-4 relative" data-task-company-filter>
+              <button
+                type="button"
+                class="inline-flex items-center gap-1 hover:text-white transition"
+                @click.stop="toggleTaskCompanyFilter"
+              >
+                <span>Компания</span>
+                <span class="text-[10px]">[[ showTaskCompanyFilter ? '▲' : '▼' ]]</span>
+              </button>
+              <div
+                v-if="showTaskCompanyFilter"
+                class="absolute left-2 top-[calc(100%+6px)] z-20 w-64 rounded-xl border border-crm-border bg-crm-panel shadow-panel p-3"
+                @click.stop
+              >
+                <div class="text-[11px] uppercase tracking-[0.12em] text-crm-muted">Фильтр компаний</div>
+                <div class="mt-2 max-h-56 overflow-auto space-y-2">
+                  <label v-for="option in taskCompanyFilterOptions" :key="option.value" class="flex items-center gap-2 text-sm text-crm-text">
+                    <input
+                      type="checkbox"
+                      class="w-4 h-4 rounded border-crm-border bg-transparent"
+                      :checked="selectedTaskCompanyFilters.includes(option.value)"
+                      @change="toggleTaskCompanyFilterValue(option.value)"
+                    />
+                    <span>[[ option.label ]]</span>
+                  </label>
+                  <div v-if="!taskCompanyFilterOptions.length" class="text-sm text-crm-muted">
+                    Нет компаний с активными задачами.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  class="mt-3 text-xs text-crm-muted hover:text-white underline underline-offset-4"
+                  @click="clearTaskCompanyFilter"
+                >
+                  Сбросить фильтр
+                </button>
+              </div>
+            </div>
+            <div v-else class="px-4 py-4 relative" data-touch-company-filter>
+              <button
+                type="button"
+                class="inline-flex items-center gap-1 hover:text-white transition"
+                @click.stop="toggleTouchCompanyFilter"
+              >
+                <span>Компания</span>
+                <span class="text-[10px]">[[ showTouchCompanyFilter ? '▲' : '▼' ]]</span>
+              </button>
+              <div
+                v-if="showTouchCompanyFilter"
+                class="absolute left-2 top-[calc(100%+6px)] z-20 w-64 rounded-xl border border-crm-border bg-crm-panel shadow-panel p-3"
+                @click.stop
+              >
+                <div class="text-[11px] uppercase tracking-[0.12em] text-crm-muted">Фильтр компаний</div>
+                <div class="mt-2 max-h-56 overflow-auto space-y-2">
+                  <label v-for="option in touchCompanyFilterOptions" :key="option.value" class="flex items-center gap-2 text-sm text-crm-text">
+                    <input
+                      type="checkbox"
+                      class="w-4 h-4 rounded border-crm-border bg-transparent"
+                      :checked="selectedTouchCompanyFilters.includes(option.value)"
+                      @change="toggleTouchCompanyFilterValue(option.value)"
+                    />
+                    <span>[[ option.label ]]</span>
+                  </label>
+                  <div v-if="!touchCompanyFilterOptions.length" class="text-sm text-crm-muted">
+                    Нет компаний в касаниях.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  class="mt-3 text-xs text-crm-muted hover:text-white underline underline-offset-4"
+                  @click="clearTouchCompanyFilter"
+                >
+                  Сбросить фильтр
+                </button>
+              </div>
+            </div>
+            <div v-if="activeSection === 'tasks'" class="px-4 py-4 relative" data-task-deal-filter>
+              <button
+                type="button"
+                class="inline-flex items-center gap-1 hover:text-white transition"
+                @click.stop="toggleTaskDealFilter"
+              >
+                <span>Сделка</span>
+                <span class="text-[10px]">[[ showTaskDealFilter ? '▲' : '▼' ]]</span>
+              </button>
+              <div
+                v-if="showTaskDealFilter"
+                class="absolute left-2 top-[calc(100%+6px)] z-20 w-64 rounded-xl border border-crm-border bg-crm-panel shadow-panel p-3"
+                @click.stop
+              >
+                <div class="text-[11px] uppercase tracking-[0.12em] text-crm-muted">Фильтр сделок</div>
+                <div class="mt-2 max-h-56 overflow-auto space-y-2">
+                  <button
+                    v-for="option in taskDealFilterOptions"
+                    :key="option.value"
+                    type="button"
+                    class="block w-full rounded-lg px-2 py-1.5 text-left text-sm transition"
+                    :class="String(taskDealFilterId || '') === String(option.value) ? 'bg-white/10 text-white' : 'text-crm-text hover:bg-white/5'"
+                    @click="setTaskDealFilter(option.value, option.label)"
+                  >
+                    [[ option.label ]]
+                  </button>
+                  <div v-if="!taskDealFilterOptions.length" class="text-sm text-crm-muted">
+                    Нет сделок в задачах.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  class="mt-3 text-xs text-crm-muted hover:text-white underline underline-offset-4"
+                  @click="clearTaskDealFilter"
+                >
+                  Сбросить фильтр
+                </button>
+              </div>
+            </div>
+            <div v-else-if="activeSection !== 'touches'" class="px-4 py-4">[[ activeSection === 'deals' ? 'Сумма' : 'Телефон' ]]</div>
+            <div v-else class="px-4 py-4 relative" data-touch-deal-filter>
+              <button
+                type="button"
+                class="inline-flex items-center gap-1 hover:text-white transition"
+                @click.stop="toggleTouchDealFilter"
+              >
+                <span title="По сделке">Связь · по сделке</span>
+                <span class="text-[10px]">[[ showTouchDealFilter ? '▲' : '▼' ]]</span>
+              </button>
+              <div
+                v-if="showTouchDealFilter"
+                class="absolute left-2 top-[calc(100%+6px)] z-20 w-64 rounded-xl border border-crm-border bg-crm-panel shadow-panel p-3"
+                @click.stop
+              >
+                <div class="text-[11px] uppercase tracking-[0.12em] text-crm-muted">Фильтр сделок</div>
+                <div class="mt-2 max-h-56 overflow-auto space-y-2">
+                  <button
+                    v-for="option in touchDealFilterOptions"
+                    :key="option.value"
+                    type="button"
+                    class="block w-full rounded-lg px-2 py-1.5 text-left text-sm transition"
+                    :class="String(touchDealFilterId || '') === String(option.value) ? 'bg-white/10 text-white' : 'text-crm-text hover:bg-white/5'"
+                    @click="setTouchDealFilter(option.value, option.label)"
+                  >
+                    [[ option.label ]]
+                  </button>
+                  <div v-if="!touchDealFilterOptions.length" class="text-sm text-crm-muted">
+                    Нет сделок в касаниях.
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  class="mt-3 text-xs text-crm-muted hover:text-white underline underline-offset-4"
+                  @click="clearTouchDealFilter"
+                >
+                  Сбросить фильтр
+                </button>
+              </div>
+            </div>
+            <div v-if="activeSection === 'touches'" class="px-4 py-4">Канал</div>
+            <div class="px-4 py-4">[[ activeSection === 'tasks' ? 'Срок' : (activeSection === 'touches' ? 'Дата' : (activeSection === 'deals' ? 'План закрытия' : 'Email')) ]]</div>
+            <div v-if="activeSection === 'deals'" class="px-4 py-4">Ответственный</div>
+            <div v-if="activeSection === 'deals'" class="px-4 py-4" title="Открытые задачи">Задачи</div>
+            <div v-if="activeSection === 'companies'" class="px-4 py-4">В работе</div>
+            <div class="px-4 py-4 relative" data-status-filter>
+              <button
+                type="button"
+                class="inline-flex items-center gap-1 hover:text-white transition"
+                @click.stop="toggleStatusFilter"
+              >
+                <span>[[ activeSection === 'touches' ? 'Направление' : 'Статус' ]]</span>
+                <span class="text-[10px]">[[ showStatusFilter ? '▲' : '▼' ]]</span>
+              </button>
+              <div
+                v-if="showStatusFilter"
+                class="absolute right-2 top-[calc(100%+6px)] z-20 w-56 rounded-xl border border-crm-border bg-crm-panel shadow-panel p-3"
+                @click.stop
+              >
+                <div class="text-[11px] uppercase tracking-[0.12em] text-crm-muted">Фильтр статусов</div>
+                <div class="mt-2 max-h-56 overflow-auto space-y-2">
+                  <label v-for="option in statusFilterOptions" :key="option.value" class="flex items-center gap-2 text-sm text-crm-text">
+                    <input
+                      type="checkbox"
+                      class="w-4 h-4 rounded border-crm-border bg-transparent"
+                      :checked="selectedStatusFilters.includes(option.value)"
+                      @change="toggleStatusFilterValue(option.value)"
+                    />
+                    <span>[[ option.label ]]</span>
+                  </label>
+                </div>
+                <button
+                  type="button"
+                  class="mt-3 text-xs text-crm-muted hover:text-white underline underline-offset-4"
+                  @click="clearStatusFilter"
+                >
+                  Сбросить фильтр
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <template v-if="activeSectionCollectionState.loading && !filteredItems.length">
+            <div class="flex-1 flex items-center justify-center text-crm-muted text-sm py-12">
+              Загрузка данных...
+            </div>
+          </template>
+
+          <template v-else-if="filteredItems.length">
+            <div ref="list" class="flex-1 overflow-auto" @scroll.passive="handleListScroll">
+              <div
+                v-for="item in filteredItems" :data-id="item.id"
+                :key="item.id"
+                class="border-b border-crm-border/80 last:border-b-0"
+              >
+                <div
+                  class="crm-record hidden lg:grid items-center hover:bg-white/5 transition"
+                  :class="[
+                    activeSection === 'companies'
+                      ? 'grid-cols-[72px_1.2fr_1fr_1fr_1fr_120px_160px]'
+                      : (activeSection === 'deals'
+                        ? 'grid-cols-[72px_1.2fr_1fr_160px_150px_150px_110px_160px]'
+                        : (activeSection === 'tasks'
+                          ? 'grid-cols-[72px_1.15fr_0.9fr_1fr_1fr_1fr_160px]'
+                          : (activeSection === 'touches'
+                            ? 'grid-cols-[72px_1.15fr_1fr_1fr_140px_160px_160px]'
+                            : 'grid-cols-[72px_1.3fr_1fr_1fr_1fr_160px]'))),
+                    (activeSection === 'leads' || activeSection === 'deals' || activeSection === 'contacts' || activeSection === 'companies' || activeSection === 'tasks' || activeSection === 'touches') ? 'cursor-pointer' : ''
+                  ]"
+                  @click="onRowClick(item)"
+                >
+                  <div class="px-4 py-4 text-xs text-crm-muted font-medium tabular-nums">#[[ item.id ]]</div>
+                  <div class="crm-record-name px-4 py-4 min-w-0">
+                    <span v-if="['leads','companies','contacts'].includes(activeSection)" class="crm-monogram" :data-tone="item.id % 5" aria-hidden="true">[[ item.name.trim().charAt(0).toUpperCase() ]]</span>
+                    <button type="button" class="block max-w-full font-medium text-white truncate" :title="item.name" @click.stop="onRowClick(item)">[[ item.name ]]</button>
+                  </div>
+                  <div v-if="activeSection === 'tasks'" class="px-4 py-4 text-sm text-crm-text truncate">[[ item.taskTypeName || '—' ]]</div>
+                  <div class="px-4 py-4 text-sm text-crm-text truncate">[[ item.company || '—' ]]</div>
+                  <div class="px-4 py-4 text-sm text-crm-text truncate">
+                    [[ activeSection === 'tasks' ? (item.deal || '—') : (activeSection === 'deals' ? formatDealAmount(item.amount, item.currency) : (activeSection === 'touches' ? item.relatedLabel : item.phone || '—')) ]]
+                  </div>
+                  <div v-if="activeSection === 'deals'" class="px-4 py-4 text-sm min-w-0">
+                    <div
+                      class="truncate"
+                      :class="isDealOverdue(item.closeDate, item) ? 'text-red-300 font-medium' : 'text-crm-text'"
+                    >
+                      [[ dealClosePrimaryLabel(item.closeDate, item) ]]
+                    </div>
+                    <div
+                      v-if="dealCloseSecondaryLabel(item.closeDate, item)"
+                      class="mt-1 truncate text-xs"
+                      :class="isDealOverdue(item.closeDate, item) ? 'text-red-300' : 'text-crm-muted'"
+                    >
+                      [[ dealCloseSecondaryLabel(item.closeDate, item) ]]
+                    </div>
+                  </div>
+                  <div v-else-if="activeSection === 'touches'" class="px-4 py-4 text-sm text-crm-text truncate">
+                    [[ item.channelName || '—' ]]
+                  </div>
+                  <div v-else-if="activeSection !== 'tasks'" class="px-4 py-4 text-sm text-crm-text truncate">[[ item.email || '—' ]]</div>
+                  <div v-else class="px-4 py-4 text-sm text-crm-text min-w-0">
+                    <div
+                      class="truncate"
+                      :class="isTaskOverdue(item.dueAtRaw, item.taskStatus) ? 'text-red-300 font-medium' : 'text-crm-text'"
+                    >
+                      <span v-if="isTaskOverdue(item.dueAtRaw, item.taskStatus)">Просрочено · </span>[[ taskDuePrimaryLabel(item.dueAtRaw, item.taskStatus) || '—' ]]
+                    </div>
+                    <div
+                      v-if="taskDueSecondaryLabel(item.dueAtRaw, item.taskStatus)"
+                      class="mt-1 truncate text-xs"
+                      :class="isTaskOverdue(item.dueAtRaw, item.taskStatus) ? 'text-red-300' : 'text-crm-muted'"
+                    >
+                      [[ taskDueSecondaryLabel(item.dueAtRaw, item.taskStatus) ]]
+                    </div>
+                  </div>
+                  <div v-if="activeSection === 'deals'" class="px-4 py-4 text-sm text-crm-text truncate">
+                    [[ item.ownerName || '—' ]]
+                  </div>
+                  <div v-if="activeSection === 'deals'" class="px-4 py-4 text-sm text-crm-text font-medium tabular-nums">
+                    [[ countDealOpenTasks(item.id) ]]
+                  </div>
+                  <div v-if="activeSection === 'touches'" class="px-4 py-4 text-sm text-crm-text truncate">[[ item.happenedAtLabel || '—' ]]</div>
+                  <div v-if="activeSection === 'companies'" class="px-4 py-4 text-sm text-crm-text font-medium tabular-nums">
+                    [[ item.openDealsCount ?? countCompanyActiveDeals(item.id) ]]
+                  </div>
+                  <div class="px-4 py-4">
+                    <span
+                      class="crm-status inline-flex items-center rounded-full px-3 py-1 text-xs font-medium border"
+                      :class="statusChipClass(item)" :style="statusChipStyle(item)">[[ item.statusLabel ]]</span>
+                    <button v-if="activeSection === 'tasks' && !item.dueAtRaw && isTaskActiveStatus(item.taskStatus)" class="crm-action" @click.stop="openTaskEditor(item); openTaskSummaryField('dueAt')">Указать срок</button>
+                    <button v-if="canQuickChangeStatus(item)" type="button" class="crm-action"
+                      :disabled="changingStatus[activeSection + item.id]" @click.stop="onStatusChipClick(item)">[[ quickAction(item) ]]</button>
+                    <button v-if="activeSection === 'deals' && isDealActive(item) && !item.openTasksCount" class="crm-action" @click.stop="openDealEditor(item); quickToggleDealTaskForm()">Создать задачу</button>
+                  </div>
+                </div>
+
+                <div class="crm-mobile-record lg:hidden px-3 py-2.5 hover:bg-white/5 transition" :class="(activeSection === 'leads' || activeSection === 'deals' || activeSection === 'contacts' || activeSection === 'companies' || activeSection === 'tasks' || activeSection === 'touches') ? 'cursor-pointer' : ''" @click="onRowClick(item)" tabindex="0" role="group" :aria-label="item.name" @keydown.enter.self.prevent="onRowClick(item)">
+                  <template v-if="activeSection === 'companies'">
+                    <div class="flex items-center gap-2 min-h-[40px]">
+                      <div class="min-w-0 flex flex-1 items-center gap-2">
+                        <button
+                          type="button"
+                          class="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-crm-border bg-crm-panelSoft text-crm-accent"
+                          @click.stop="toggleCompanyCardDetails(item.id)"
+                          :title="isCompanyCardExpanded(item.id) ? 'Скрыть детали' : 'Показать детали'"
+                        >
+                          <svg
+                            xmlns="http://www.w3.org/2000/svg"
+                            class="h-3.5 w-3.5 transition-transform"
+                            :class="isCompanyCardExpanded(item.id) ? 'rotate-90' : ''"
+                            fill="none"
+                            viewBox="0 0 24 24"
+                            stroke="currentColor"
+                            stroke-width="2"
+                          >
+                            <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+                          </svg>
+                        </button>
+                        <div class="min-w-0 flex-1">
+                          <div class="truncate text-[13px] font-medium text-white leading-5">[[ item.name ]]</div>
+                          <div class="mt-0.5 truncate text-[11px] text-crm-muted leading-4">
+                            [[ item.phone || '—' ]] • [[ item.openDealsCount ?? countCompanyActiveDeals(item.id) ]] сделок • [[ item.openTasksCount ?? countCompanyOpenTasks(item.id) ]] задач
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                    <div v-if="isCompanyCardExpanded(item.id)" class="mt-3 space-y-3 text-sm">
+                      <div v-if="item.legalName">
+                        <div class="text-[11px] uppercase tracking-[0.16em] text-crm-muted">Юридическое название</div>
+                        <div class="mt-1 text-crm-text break-words">[[ item.legalName ]]</div>
+                      </div>
+                      <div v-if="item.inn || item.okved" class="grid grid-cols-2 gap-3">
+                        <div v-if="item.inn">
+                          <div class="text-[11px] uppercase tracking-[0.16em] text-crm-muted">ИНН</div>
+                          <div class="mt-1 text-crm-text break-all">[[ item.inn ]]</div>
+                        </div>
+                        <div v-if="item.okved">
+                          <div class="text-[11px] uppercase tracking-[0.16em] text-crm-muted">ОКВЭД</div>
+                          <div class="mt-1 text-crm-text break-all">[[ item.okved ]]</div>
+                        </div>
+                      </div>
+                      <div v-if="item.industry">
+                        <div class="text-[11px] uppercase tracking-[0.16em] text-crm-muted">Сфера деятельности</div>
+                        <div class="mt-1 text-crm-text break-words">[[ item.industry ]]</div>
+                      </div>
+                      <div v-if="item.address">
+                        <div class="text-[11px] uppercase tracking-[0.16em] text-crm-muted">Адрес</div>
+                        <div class="mt-1 text-crm-text break-words">[[ item.address ]]</div>
+                      </div>
+                      <div v-if="item.website">
+                        <div class="text-[11px] uppercase tracking-[0.16em] text-crm-muted">Сайт</div>
+                        <div class="mt-1 text-crm-text break-all">[[ item.website ]]</div>
+                      </div>
+                      <div v-if="item.email">
+                        <div class="text-[11px] uppercase tracking-[0.16em] text-crm-muted">Email</div>
+                        <div class="mt-1 text-crm-text break-all">[[ item.email ]]</div>
+                      </div>
+                      <div v-if="item.notes">
+                        <div class="text-[11px] uppercase tracking-[0.16em] text-crm-muted">Заметки</div>
+                        <div class="mt-1 text-crm-text whitespace-pre-line break-words">[[ item.notes ]]</div>
+                      </div>
+                      <div v-if="parseEventLog(item.events).length">
+                        <div class="text-[11px] uppercase tracking-[0.16em] text-crm-muted">События</div>
+                        <div class="mt-2 space-y-2">
+                          <div
+                            v-for="(eventItem, eventIndex) in parseEventLog(item.events)"
+                            :key="`company-card-event-${item.id}-${eventIndex}`"
+                            class="rounded-xl border border-crm-border/80 bg-crm-field p-3"
+                          >
+                            <div class="text-[11px] uppercase tracking-[0.16em] text-crm-muted">[[ formatEventTimestamp(eventItem.timestamp) || 'Без даты' ]]</div>
+                            <div v-if="eventItem.result" class="mt-2 text-sm text-white whitespace-pre-line">[[ eventItem.result ]]</div>
+                            <div v-if="eventItem.extra" class="mt-2 text-sm text-crm-muted whitespace-pre-line">[[ eventItem.extra ]]</div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </template>
+                  <template v-else>
+                    <div class="crm-mobile-info">
+                      <div class="min-w-0">
+                        <div class="text-sm font-medium text-white truncate leading-5">[[ item.name ]]</div>
+                        <div v-if="activeSection === 'leads'" class="mt-1 text-xs text-crm-muted break-words">[[ [item.company, item.phone].filter(Boolean).join(' · ') ]]</div>
+                        <div v-if="activeSection === 'tasks' && item.taskTypeName" class="mt-0.5 text-[11px] text-crm-muted truncate leading-4">
+                          Тип: [[ item.taskTypeName ]]
+                        </div>
+                        <div v-if="activeSection === 'deals'" class="mt-1 text-[11px] text-crm-muted truncate">
+                          [[ item.company || 'Без компании' ]] • [[ formatDealAmount(item.amount, item.currency) ]] • [[ dealClosePrimaryLabel(item.closeDate, item) || 'Без даты' ]]<span v-if="dealCloseSecondaryLabel(item.closeDate, item)"> • <span :class="isDealOverdue(item.closeDate, item) ? 'text-red-300' : 'text-crm-muted'">[[ dealCloseSecondaryLabel(item.closeDate, item) ]]</span></span> • [[ item.ownerName || 'Без ответственного' ]] • [[ countDealOpenTasks(item.id) ]] задач
+                        </div>
+                        <div v-else-if="activeSection === 'contacts'" class="mt-0.5 text-[11px] text-crm-muted truncate leading-4">
+                          [[ item.company || 'Без компании' ]]
+                        </div>
+                        <div v-else-if="activeSection === 'tasks'" class="mt-0.5 text-[11px] text-crm-muted leading-4">
+                          <div class="truncate">
+                            <span v-if="item.company">[[ item.company ]] · </span><span v-if="item.pomodoroCount">Pomodoro [[ item.pomodoroCount ]] · </span><span v-if="isTaskOverdue(item.dueAtRaw, item.taskStatus)">Просрочено · </span>[[ taskDuePrimaryLabel(item.dueAtRaw, item.taskStatus) || 'Без срока' ]]<span v-if="taskDueSecondaryLabel(item.dueAtRaw, item.taskStatus)"> • <span :class="isTaskOverdue(item.dueAtRaw, item.taskStatus) ? 'text-red-300' : 'text-crm-muted'">[[ taskDueSecondaryLabel(item.dueAtRaw, item.taskStatus) ]]</span></span>
+                          </div>
+                          <div v-if="item.deal" class="mt-0.5 truncate">
+                            Сделка: [[ item.deal ]]
+                          </div>
+                        </div>
+                        <div v-else-if="activeSection === 'touches'" class="mt-0.5 text-[11px] text-crm-muted leading-4">
+                          <div class="truncate">
+                            [[ item.company || 'Без компании' ]] • [[ item.channelName || 'Без канала' ]] • [[ item.happenedAtLabel || 'Без даты' ]]
+                          </div>
+                          <div class="mt-0.5 truncate">
+                            [[ item.relatedLabel || 'Без привязки' ]]
+                          </div>
+                        </div>
+                      </div>
+                      <span
+                        class="inline-flex items-center rounded-full px-2.5 py-0.5 text-[10px] font-medium border shrink-0 leading-4"
+                        :class="statusChipClass(item)" :style="statusChipStyle(item)">[[ item.statusLabel ]]</span>
+                      <div class="crm-mobile-actions">
+                        <button v-if="activeSection === 'tasks' && !item.dueAtRaw && isTaskActiveStatus(item.taskStatus)" class="crm-action" @click.stop="openTaskEditor(item); openTaskSummaryField('dueAt')">Указать срок</button>
+                        <button v-if="canQuickChangeStatus(item)" type="button" class="crm-action"
+                          :disabled="changingStatus[activeSection + item.id]" @click.stop="onStatusChipClick(item)">[[ quickAction(item) ]]</button>
+                        <button v-if="activeSection === 'deals' && isDealActive(item) && !item.openTasksCount" class="crm-action" @click.stop="openDealEditor(item); quickToggleDealTaskForm()">Создать задачу</button>
+                      </div>
+                    </div>
+                  </template>
+                </div>
+              </div>
+              <button type="button" class="crm-action" v-if="activeSectionCollectionState.next && !activeSectionCollectionState.isLoadingMore" @click="loadNextPageForActiveSection">Загрузить ещё</button>
+              <div v-if="activeSectionCollectionState.isLoadingMore" class="px-4 py-4 text-center text-sm text-crm-muted">
+                Загружаем ещё...
+              </div>
+            </div>
+          </template>
+
+          <div v-else-if="!activeSectionCollectionState.error && activeSectionCollectionState.loaded" class="p-6" role="status">
+            <template v-if="search || activeFilterRows.length || activeStatsQuickFilter || (activeSection === 'tasks' && dueBucket) || (activeSection === 'deals' && withoutTasks)">
+              По этим условиям ничего не найдено. <button class="crm-action" @click="resetList">Сбросить всё</button>
+            </template>
+            <span v-else>Записей пока нет. Используйте кнопку создания вверху.</span>
+          </div>
+        </div>

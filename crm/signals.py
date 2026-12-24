@@ -767,7 +767,7 @@ def activity_task_deadline_state_signal(sender, instance: Activity, **kwargs):
     reminder_offset_changed = (
         previous.deadline_reminder_offset_minutes != instance.deadline_reminder_offset_minutes
     )
-    reopened = previous.status not in ACTIVE_TASK_STATUSES and instance.status in ACTIVE_TASK_STATUSES
+    reopened = (previous.is_done or previous.status not in ACTIVE_TASK_STATUSES) and instance.status in ACTIVE_TASK_STATUSES
     if due_at_changed or reminder_offset_changed or reopened:
         instance.deadline_reminder_sent_at = None
         instance.deadline_reminder_acknowledged_at = None

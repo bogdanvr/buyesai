@@ -8,6 +8,7 @@ from django.utils import timezone
 from crm.models import Client, ClientDocument, Contact, Deal, Lead, LeadDocument
 from crm.models.lead import normalize_lead_phone
 from main.tracking import (
+    FUNNEL_EVENTS,
     build_tracking_actions,
     get_primary_tracking_source,
     sync_lead_tracking_data,
@@ -30,6 +31,9 @@ def _merge_text_blocks(current: str, extra: str) -> str:
 
 def _lead_history_event_label(item: dict) -> str:
     event_code = _text_or_empty((item or {}).get("event"))
+    if event_code in FUNNEL_EVENTS:
+        label = _text_or_empty(item.get("label"))
+        return f"{FUNNEL_EVENTS[event_code]} — {label}" if label else FUNNEL_EVENTS[event_code]
     if event_code == "page_view":
         return "Просмотр страницы"
     if event_code == "chat_opened":
@@ -281,12 +285,13 @@ def sync_lead_contact_to_client(*, lead: Lead, client: Client) -> None:
 
 
 def _find_duplicate_lead(*, payload: dict, website_session=None) -> Lead | None:
+    # A browser can be shared. A new number must not replace a previous contact.
+    normalized_phone = normalize_lead_phone(payload.get("phone"))
     if website_session is not None:
-        existing = (
-            Lead.objects.filter(website_session=website_session)
-            .order_by("-updated_at", "-id")
-            .first()
-        )
+        candidates = Lead.objects.filter(website_session=website_session)
+        if normalized_phone:
+            candidates = candidates.filter(phone_normalized=normalized_phone)
+        existing = candidates.order_by("-updated_at", "-id").first()
         if existing is not None:
             return existing
 
@@ -296,7 +301,6 @@ def _find_duplicate_lead(*, payload: dict, website_session=None) -> Lead | None:
         if existing is not None:
             return existing
 
-    normalized_phone = normalize_lead_phone(payload.get("phone"))
     if not normalized_phone:
         return None
 
@@ -314,6 +318,18 @@ def _find_duplicate_lead(*, payload: dict, website_session=None) -> Lead | None:
         .order_by("-updated_at", "-id")
         .first()
     )
+
+
+def _request_description(payload: dict) -> str:
+    fields = ("topic", "context", "direction", "message")
+    parts = [_text_or_empty(payload.get(key)) for key in fields]
+    estimate = payload.get("estimate")
+    if isinstance(estimate, dict) and all(estimate.get(k) for k in ("operations", "minutes", "percent", "hours")):
+        parts.append(
+            f"Расчёт посетителя: {estimate['operations']} операций по {estimate['minutes']} мин, "
+            f"экономия {estimate['percent']}% ({estimate['hours']} ч в месяц)."
+        )
+    return "\n".join(dict.fromkeys(filter(None, parts)))
 
 
 def _merge_duplicate_lead(
@@ -373,6 +389,11 @@ def _merge_duplicate_lead(
     if website_session is not None and lead.website_session_id is None:
         lead.website_session = website_session
         update_fields.append("website_session")
+
+    description = _request_description(payload)
+    if description and description not in lead.description.split("\n\n"):
+        lead.description = _merge_text_blocks(lead.description, description)
+        update_fields.append("description")
 
     merged_payload = _merge_dicts(getattr(lead, "payload", {}), payload)
     if lead.payload != merged_payload:
@@ -496,7 +517,8 @@ def create_lead_from_payload(
 
     lead = Lead.objects.create(
         external_id=_text_or_empty(payload.get("external_id")),
-        title=f"Лид из формы {form_type}",
+        title=(_text_or_empty(payload.get("topic")) or f"Лид из формы {form_type}")[:255],
+        description=_request_description(payload),
         name=_text_or_empty(payload.get("name")),
         phone=_text_or_empty(payload.get("phone")),
         email=_text_or_empty(payload.get("email")),

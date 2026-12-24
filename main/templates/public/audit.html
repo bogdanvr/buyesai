@@ -1,0 +1,26 @@
+<section id="cta-final" class="band audit">
+    <div class="container paired">
+        <div>
+            <p class="kicker">Бесплатный AI-аудит</p>
+            <h2>Что стоит автоматизировать у вас?</h2>
+            <p class="lede">На звонке выберем один-два процесса. За 3–5 рабочих дней оценим экономию времени и подготовим PDF с планом внедрения и бюджетом пилота.</p>
+        </div>
+        <form v-if="!planSent" @input.once="track('form_started', 'plan')" @submit.prevent="submitPlanForm" novalidate>
+            <label for="plan-name">Имя</label>
+            <input id="plan-name" autocomplete="name" maxlength="150" v-model="PlanForm.name" placeholder="Как к вам обращаться?">
+            <label for="plan-phone">Телефон *</label>
+            <input id="plan-phone" autocomplete="tel" v-model="PlanForm.phone" type="tel" required placeholder="+7 ..."
+                   @focus="onPhoneFocus('PlanForm.phone')" @input="onPhoneInput('PlanForm.phone', $event)">
+            <p role="alert" class="form-error" v-if="planTriedSubmit && !isPlanPhoneValid">Введите номер в формате +7 (999) 999-99-99</p>
+            <label for="plan-task">Задача</label>
+            <textarea id="plan-task" rows="2" maxlength="2000" v-model="PlanForm.comment" placeholder="Что занимает больше всего времени?"></textarea>
+            <button type="submit" class="action" :disabled="isSendingPlan">[[ isSendingPlan ? 'Отправляем…' : 'Получить бесплатный аудит' ]]</button>
+            <p v-if="planError" class="form-error" role="alert">{% include 'public/error.html' %}</p>
+            <small>Нажимая кнопку, вы соглашаетесь на обработку данных для связи по заявке.</small>
+        </form>
+        <div v-else role="status">
+            <h3>Спасибо, заявка принята</h3>
+            <p class="lede">Мы позвоним в рабочее время, чтобы обсудить задачу и договориться об аудите.</p>
+        </div>
+    </div>
+</section>

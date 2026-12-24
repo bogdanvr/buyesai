@@ -6,7 +6,7 @@ from rest_framework.permissions import AllowAny
 from rest_framework.views import APIView
 from rest_framework.viewsets import ModelViewSet
 
-from api.v1.filters import apply_text_search
+from api.v1.filters import apply_text_search, filter_ids
 from api.v1.leads.serializers import LeadSerializer
 from crm.selectors.lead_selectors import list_leads
 
@@ -18,11 +18,13 @@ class LeadViewSet(ModelViewSet):
     serializer_class = LeadSerializer
 
     def get_queryset(self):
-        queryset = list_leads()
+        queryset = filter_ids(list_leads(), self.request.query_params, client="client_id")
         status_code = self.request.query_params.get("status")
         source_code = self.request.query_params.get("source")
         search_query = self.request.query_params.get("q")
 
+        if self.request.query_params.get("unassigned") == "true":
+            queryset = queryset.filter(assigned_to__isnull=True)
         if status_code:
             queryset = queryset.filter(status__code=status_code)
         if source_code:
@@ -30,7 +32,7 @@ class LeadViewSet(ModelViewSet):
         queryset = apply_text_search(
             queryset,
             search_query,
-            ["title", "name", "phone", "email", "company", "external_id"],
+            ["title", "name", "phone", "email", "company", "external_id", "client__name", "status__name"],
         )
         return queryset
 

@@ -1,9 +1,10 @@
 from django.contrib.auth import get_user_model
 from django.core.exceptions import ValidationError as DjangoValidationError
-from django.db.models import Prefetch
+from django.db.models import Prefetch, Q
 from django.utils import timezone
 from rest_framework import mixins, status, viewsets
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied, ValidationError
 from rest_framework.response import Response
 
 from api.v1.communications.serializers import (
@@ -18,6 +19,7 @@ from api.v1.communications.serializers import (
     MessageSerializer,
 )
 from crm.models import Client, ClientDocument, Contact, Deal, DealDocument, SettlementContract, TouchResult
+from crm.permissions import can_view_all_company_communications
 from crm_communications.deal_document_shares import (
     apply_share_links_to_message,
     create_document_share,
@@ -26,6 +28,28 @@ from crm_communications.deal_document_shares import (
 from crm_communications.email_outbound import EmailOutboundMessageService
 from crm_communications.models import Conversation, ConversationRoute, DeliveryFailureQueue, Message, MessageAttemptLog
 from crm_communications.services import ConversationBindingService, MessageQueueService, TelegramOutboundMessageService, normalize_telegram_key
+
+
+def visible_conversations(user):
+    conversations = Conversation.objects.all()
+    if can_view_all_company_communications(user):
+        return conversations
+    clients = Deal.objects.filter(owner=user).values("client_id")
+    # Keep the existing shared inbox for messages awaiting manual binding.
+    return conversations.filter(Q(client_id__in=clients) | Q(client=None, deal=None, contact=None, requires_manual_binding=True))
+
+
+def check_binding(user, client, contact, deal, submitted):
+    for key, obj in (("client", client), ("contact", contact), ("deal", deal)):
+        if submitted.get(key) is not None and obj is None:
+            raise ValidationError({key: "Запись недоступна."})
+    ids = {pk for pk in (getattr(client, "pk", None), getattr(contact, "client_id", None),
+                         getattr(deal, "client_id", None)) if pk}
+    if len(ids) > 1:
+        raise ValidationError("Контакт и сделка должны относиться к выбранной компании.")
+    if ids and not can_view_all_company_communications(user):
+        if not Deal.objects.filter(owner=user, client_id__in=ids).exists():
+            raise PermissionDenied("Компания недоступна.")
 
 
 def dispatch_outgoing_message(*, message: Message) -> Message:
@@ -183,7 +207,7 @@ class ConversationViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = ConversationSerializer
 
     def get_queryset(self):
-        queryset = Conversation.objects.select_related(
+        queryset = visible_conversations(self.request.user).select_related(
             "client",
             "contact",
             "deal",
@@ -220,6 +244,7 @@ class ConversationViewSet(viewsets.ReadOnlyModelViewSet):
         client = Client.objects.filter(pk=data.get("client")).first() if "client" in data else conversation.client
         contact = Contact.objects.filter(pk=data.get("contact")).first() if "contact" in data else conversation.contact
         deal = Deal.objects.filter(pk=data.get("deal")).first() if "deal" in data else conversation.deal
+        check_binding(request.user, client, contact, deal, data)
 
         primary_route = conversation.routes.order_by("-is_primary", "-id").first()
         route_type = str(data.get("route_type") or getattr(primary_route, "route_type", "") or "").strip()
@@ -314,6 +339,7 @@ class ConversationViewSet(viewsets.ReadOnlyModelViewSet):
         deal = Deal.objects.filter(pk=payload.get("deal")).select_related("client").first() if payload.get("deal") else None
         client = Client.objects.filter(pk=payload.get("client")).first() if payload.get("client") else getattr(deal, "client", None)
         contact = Contact.objects.filter(pk=payload.get("contact")).first() if payload.get("contact") else None
+        check_binding(request.user, client, contact, deal, payload)
         channel = str(payload.get("channel") or "").strip()
         recipient = str(payload.get("recipient") or "").strip()
         subject = str(payload.get("subject") or "").strip()
@@ -421,7 +447,7 @@ class MessageViewSet(viewsets.ReadOnlyModelViewSet):
     serializer_class = MessageSerializer
 
     def get_queryset(self):
-        queryset = Message.objects.select_related(
+        queryset = Message.objects.filter(conversation__in=visible_conversations(self.request.user)).select_related(
             "conversation",
             "client",
             "contact",
@@ -473,7 +499,7 @@ class DeliveryFailureQueueViewSet(mixins.ListModelMixin, mixins.RetrieveModelMix
     serializer_class = DeliveryFailureQueueSerializer
 
     def get_queryset(self):
-        queryset = DeliveryFailureQueue.objects.select_related(
+        queryset = DeliveryFailureQueue.objects.filter(message__conversation__in=visible_conversations(self.request.user)).select_related(
             "assigned_to",
             "last_attempt_log",
             "message",
@@ -536,6 +562,7 @@ class DeliveryFailureQueueViewSet(mixins.ListModelMixin, mixins.RetrieveModelMix
         client = Client.objects.filter(pk=data.get("client")).first() if "client" in data else conversation.client
         contact = Contact.objects.filter(pk=data.get("contact")).first() if "contact" in data else conversation.contact
         deal = Deal.objects.filter(pk=data.get("deal")).first() if "deal" in data else conversation.deal
+        check_binding(request.user, client, contact, deal, data)
 
         primary_route = conversation.routes.order_by("-is_primary", "-id").first()
         route_type = str(data.get("route_type") or getattr(primary_route, "route_type", "") or "").strip()

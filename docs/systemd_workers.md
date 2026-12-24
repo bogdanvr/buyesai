@@ -10,6 +10,7 @@
 - `process_communications_outbox`
 - `fetch_imap_inbox`
 - `process_novofon_webhook_queue`
+- `process_form_notifications --loop` — очередь уведомлений из форм сайта
 
 ## Файлы в репозитории
 
@@ -30,6 +31,7 @@
 sudo cp deploy/systemd/buyesai-process-communications-outbox.service /etc/systemd/system/
 sudo cp deploy/systemd/buyesai-fetch-imap-inbox.service /etc/systemd/system/
 sudo cp deploy/systemd/buyesai-process-novofon-webhook-queue.service /etc/systemd/system/
+sudo cp deploy/systemd/buyesai-process-form-notifications.service /etc/systemd/system/
 ```
 
 Сделать скрипты исполняемыми:
@@ -47,6 +49,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now buyesai-process-communications-outbox.service
 sudo systemctl enable --now buyesai-fetch-imap-inbox.service
 sudo systemctl enable --now buyesai-process-novofon-webhook-queue.service
+sudo systemctl enable --now buyesai-process-form-notifications.service
 ```
 
 ## Проверка

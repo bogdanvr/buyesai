@@ -356,7 +356,7 @@ class TouchAiAnalysisService:
     def ensure_phone_call_touch(call) -> Touch | None:
         if call is None:
             return None
-        call = call.__class__.objects.select_related("touch", "responsible_user", "crm_user", "lead", "deal", "company", "contact").get(pk=call.pk)
+        call = call.__class__.objects.select_for_update(of=("self",)).select_related("touch", "responsible_user", "crm_user", "lead", "deal", "company", "contact").get(pk=call.pk)
         if getattr(call, "touch_id", None):
             return call.touch
         channel, _ = CommunicationChannel.objects.get_or_create(
@@ -385,7 +385,7 @@ class TouchAiAnalysisService:
         transcript = str(getattr(call, "transcription_text", "") or "").strip()
         if len(_normalize_text(transcript)) < MIN_ANALYSIS_TEXT_LENGTH:
             return None
-        touch = TouchAiAnalysisService.ensure_phone_call_touch(call)
+        touch = call.touch if call.touch_id else TouchAiAnalysisService.ensure_phone_call_touch(call)
         return TouchAiAnalysisService.analyze_touch_text_if_needed(
             touch=touch,
             raw_text=transcript,

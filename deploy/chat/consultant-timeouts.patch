@@ -1,0 +1,63 @@
+--- a/app/services/llm_service.py
++++ b/app/services/llm_service.py
+@@ -1,3 +1,4 @@
++import asyncio
+ from dataclasses import dataclass
+ from pathlib import Path
+ from typing import Optional
+@@ -22,7 +23,9 @@
+     _system_prompt: Optional[str] = None
+ 
+     def __init__(self) -> None:
+-        self.client = AsyncOpenAI(api_key=settings.openai_api_key)
++        self.client = AsyncOpenAI(
++            api_key=settings.openai_api_key, timeout=25.0, max_retries=0
++        )
+ 
+     async def generate(
+         self, user_text: str, session_id: str, history: list[dict] | None = None
+@@ -38,9 +41,12 @@
+             messages.append({"role": "user", "content": user_text})
+             input_payload = messages
+ 
+-        response = await self.client.responses.create(
+-            model=settings.openai_model,
+-            input=input_payload,
++        response = await asyncio.wait_for(
++            self.client.responses.create(
++                model=settings.openai_model,
++                input=input_payload,
++            ),
++            timeout=30.0,
+         )
+ 
+         text = getattr(response, "output_text", None)
+--- a/app/services/telegram_queue.py
++++ b/app/services/telegram_queue.py
+@@ -1,3 +1,4 @@
++import asyncio
+ import json
+ import logging
+ from typing import Iterable
+@@ -42,11 +43,19 @@
+ 
+         try:
+             redis = await self._get_redis()
+-            await redis.lpush(self._queue_name, json.dumps(payload, ensure_ascii=False))
++            await asyncio.wait_for(
++                redis.lpush(self._queue_name, json.dumps(payload, ensure_ascii=False)),
++                timeout=3.0,
++            )
+         except Exception:
+             log.exception("telegram queue enqueue failed")
+ 
+     async def _get_redis(self) -> Redis:
+         if self._redis is None:
+-            self._redis = Redis.from_url(self._redis_url, decode_responses=True)
++            self._redis = Redis.from_url(
++                self._redis_url,
++                decode_responses=True,
++                socket_connect_timeout=2.0,
++                socket_timeout=2.0,
++            )
+         return self._redis

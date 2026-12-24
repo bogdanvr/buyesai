@@ -1,0 +1,40 @@
+{% extends 'public/base.html' %}
+{% block title %}{{ solution.title }} — BUYES AI{% endblock %}
+{% block description %}{{ solution.short }}. {{ solution.kpi }}{% endblock %}
+{% block content %}
+<section class="band night">
+    <div class="container">
+        <a class="back" href="{% url 'solutions' %}">Все решения</a>
+        <div class="feature intro">
+            <div>
+                <p class="kicker">{{ solution.area }}</p>
+                <h1>{{ solution.title }}</h1>
+                <p class="lede">{{ solution.audience }}</p>
+                <button class="action" @click="openDiscuss('Оценить внедрение')">Оценить внедрение</button>
+                {% if solution.price %}<p class="price">{{ solution.price }}</p>{% endif %}
+            </div>
+            {% include 'public/art.html' with scene=slug %}
+        </div>
+    </div>
+</section>
+<section class="band paper">
+    <div class="container paired">
+        <div>
+            <p class="kicker">Сценарий работы</p>
+            <h2>Что делает ассистент</h2>
+        </div>
+        <ol class="steps">
+            {% for title, text in solution.steps %}<li><h3>{{ title }}</h3><p>{{ text }}</p></li>{% endfor %}
+        </ol>
+    </div>
+    <div class="container paired separated">
+        <div><h3>Что подготовить для пилота</h3><p class="lede">{{ solution.inputs }}</p></div>
+        <div><h3>Как проверим результат</h3><p class="lede">{{ solution.kpi }}</p></div>
+    </div>
+    {% if case %}
+    <div class="container">
+        <a class="related" href="{% url 'case_detail' solution.case %}"><span>Кейс</span>{{ case.title }}<span aria-hidden="true">↗</span></a>
+    </div>
+    {% endif %}
+</section>
+{% endblock %}

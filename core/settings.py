@@ -176,12 +176,16 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 TELEGRAM_CHAT_ID = env("TELEGRAM_CHAT_ID", default="")
 TELEGRAM_CHAT_CHANNEL = env("TELEGRAM_CHAT_CHANNEL", default="")
 TELEGRAM_SUPER_GROUP = env("TELEGRAM_SUPER_GROUP", default="")
+TELEGRAM_RELAY_URL = env("TELEGRAM_RELAY_URL", default="https://chat.buyes.pro/api/telegram")
+TELEGRAM_RELAY_SECRET = env("TELEGRAM_RELAY_SECRET", default="")
 BOT_TOKEN = env("BOT_TOKEN", default="")
 OPENAI_API_KEY = env("OPENAI_API_KEY", default="")
 OPENAI_MODEL = env("OPENAI_MODEL", default="gpt-4o-mini")
 OPENAI_ORG = env("OPENAI_ORG", default="")
 OPENAI_PROJECT = env("OPENAI_PROJECT", default="")
 OPENAI_API_BASE_URL = env("OPENAI_API_BASE_URL", default="https://api.openai.com/v1")
+WORDSTAT_API_KEY = env("WORDSTAT_API_KEY", default="")
+WORDSTAT_FOLDER_ID = env("WORDSTAT_FOLDER_ID", default="")
 INTEGRATIONS_SECRET_KEY = env("INTEGRATIONS_SECRET_KEY", default="")
 
 EMAIL_BACKEND = env("EMAIL_BACKEND", default="django.core.mail.backends.smtp.EmailBackend")
@@ -217,7 +221,7 @@ CHAT_WS_URL = env("CHAT_WS_URL", default="")
 
 REST_FRAMEWORK = {
     "DEFAULT_PERMISSION_CLASSES": [
-        "api.v1.permissions.IsStaffOrReadOnly",
+        "api.v1.permissions.IsActiveStaff",
     ],
     "DEFAULT_PAGINATION_CLASS": "api.v1.pagination.StandardResultsSetPagination",
     "PAGE_SIZE": 20,

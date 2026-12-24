@@ -1,0 +1,64 @@
+<dialog ref="heroDialog" class="discuss-modal-card" aria-labelledby="audit-title" @click.self="$refs.heroDialog.close()">
+    <div>
+        <button class="discuss-modal-close" aria-label="Закрыть" @click="$refs.heroDialog.close()">×</button>
+        <p class="kicker">BUYES AI</p>
+        <h2 class="discuss-modal-title" id="audit-title">[[ sent ? 'Заявка принята' : 'Бесплатный AI-аудит' ]]</h2>
+        <p v-if="sent" role="status">Мы позвоним в рабочее время, чтобы выбрать процессы для аудита и уточнить, куда отправить план внедрения.</p>
+        <template v-else>
+            <p class="discuss-modal-subtitle">За 3–5 рабочих дней оценим экономию времени и пришлём PDF с планом внедрения и бюджетом пилота.</p>
+            <form class="hero-form" @submit.prevent="submitHeroForm" ref="heroForm" novalidate>
+                <div class="field" :class="{ 'field-invalid': heroTriedSubmit && !isHeroPhoneValid }">
+                    <label for="hero-phone">Телефон *</label>
+                    <input id="hero-phone" autocomplete="tel" autofocus type="tel" v-model="phone" placeholder="+7 ..." required
+                           @focus="onPhoneFocus('phone')" @input="onPhoneInput('phone', $event)">
+                    <div class="field-hint" role="alert" v-if="heroTriedSubmit && !isHeroPhoneValid">Введите номер в формате +7 (999) 999-99-99</div>
+                </div>
+                <div class="field">
+                    <label for="hero-name">Имя</label>
+                    <input id="hero-name" autocomplete="name" maxlength="150" v-model="name" placeholder="Как к вам обращаться?">
+                </div>
+                <details>
+                    <summary>Компания и направление</summary>
+                    <div class="field">
+                        <label for="hero-company">Компания</label>
+                        <div class="suggestions-wrapper" ref="heroCompanySuggestionsWrapper">
+                            <input id="hero-company" maxlength="250" ref="heroCompanyInput" v-model="company" type="text" placeholder="Название или ИНН"
+                                @input="onCompanyInput" @focus="onCompanyFocus" @blur="onCompanyBlur">
+                            <div class="suggestions"
+                                v-if="companySuggestionsOpen && companySuggestions.length">
+                                <div class="suggestion-item" role="button" tabindex="0"
+                                    v-for="item in companySuggestions" :key="item.value + ':' + item.inn"
+                                    @pointerdown="handleCompanySuggestionPointerDown($event, item)"
+                                    @pointermove="moveCompanySuggestionPointer"
+                                    @pointerup.prevent.stop="endCompanySuggestionPointer(item)"
+                                    @pointercancel="cancelCompanySuggestionPointer"
+                                    @click.prevent.stop="handleCompanySuggestionClick(item)"
+                                    @keydown.enter.prevent="selectCompanySuggestion(item)"
+                                    @keydown.space.prevent="selectCompanySuggestion(item)">
+                                    <div class="suggestion-title">[[ item.value ]]</div>
+                                    <div class="suggestion-meta">
+                                        <span v-if="item.inn">ИНН [[ item.inn ]]</span>
+                                        <span v-if="item.address">[[ item.address ]]</span>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="field">
+                        <label for="hero-area">Направление</label>
+                        <select id="hero-area" v-model="direction">
+                            <option value="">Помогите выбрать</option>
+                            <option>Отдел продаж</option>
+                            <option>Снабжение / закупки</option>
+                            <option>Сервис / поддержка</option>
+                            <option>Маркетинг</option>
+                        </select>
+                    </div>
+                </details>
+                <button type="submit" class="action" :disabled="isSending">[[ isSending ? 'Отправляем…' : 'Получить бесплатный аудит' ]]</button>
+                <p v-if="heroError" class="form-error" role="alert">{% include 'public/error.html' %}</p>
+                <small>Нажимая кнопку, вы соглашаетесь на обработку данных для связи по заявке.</small>
+            </form>
+        </template>
+    </div>
+</dialog>

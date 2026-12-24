@@ -1,0 +1,79 @@
+<dialog ref="discussDialog" class="discuss-modal-card" aria-labelledby="discuss-title" @click.self="closeDiscuss">
+  <div>
+    <button class="discuss-modal-close" aria-label="Закрыть" @click="closeDiscuss">×</button>
+
+    <div class="discuss-modal-header">
+        <div class="discuss-modal-eyebrow">
+            BUYES AI
+        </div>
+        <h3 id="discuss-title" class="discuss-modal-title">
+            [[ discussSent ? 'Заявка принята' : discussModalTitle ]]
+        </h3>
+        <p v-if="discussSent" class="discuss-modal-subtitle" role="status">Спасибо! Мы позвоним в рабочее время, чтобы уточнить задачу и согласовать следующий шаг.</p>
+        <p v-else-if="estimate" class="discuss-modal-subtitle">[[ estimate.operations ]] операций по [[ estimate.minutes ]] мин. Проверим, можно ли сэкономить [[ estimate.percent ]]% времени — [[ estimate.hours ]] ч в месяц.</p>
+        <p v-else class="discuss-modal-subtitle">
+            Оставьте телефон. Обсудим задачу и предложим варианты решения с оценкой экономии.
+        </p>
+    </div>
+
+    <form v-if="!discussSent" novalidate class="discuss-modal-form" @submit.prevent="submitDiscuss">
+        <div class="field">
+            <label for="discuss-name">Имя</label>
+            <input id="discuss-name" autocomplete="name" maxlength="150" type="text" placeholder="Как к вам обращаться?" v-model="discussForm.name">
+        </div>
+
+        <div class="field" :class="{ 'field-invalid': discussTriedSubmit && !isDiscussPhoneValid }">
+            <label for="discuss-phone">Телефон или WhatsApp *</label>
+            <input id="discuss-phone" autocomplete="tel" autofocus type="tel" placeholder="+7 ..." v-model="discussForm.phone"
+                @focus="onPhoneFocus('discussForm.phone')"
+                @input="onPhoneInput('discussForm.phone', $event)" required>
+            <div class="field-hint" v-if="discussTriedSubmit && !isDiscussPhoneValid">
+                Введите телефон в формате +7 (999) 999-99-99
+            </div>
+        </div>
+
+        <div class="field">
+            <label for="discuss-company">Компания / ИНН</label>
+            <div class="suggestions-wrapper" ref="discussCompanySuggestionsWrapper">
+                <input id="discuss-company" maxlength="250" ref="discussCompanyInput" type="text" placeholder="Введите название или ИНН" v-model="discussForm.company"
+                    @input="onDiscussCompanyInput" @focus="onDiscussCompanyFocus"
+                    @blur="onDiscussCompanyBlur">
+                <div class="suggestions"
+                    v-if="discussCompanySuggestionsOpen && discussCompanySuggestions.length">
+                    <div class="suggestion-item" role="button" tabindex="0" v-for="item in discussCompanySuggestions"
+                        :key="item.value + ':' + item.inn"
+                        @pointerdown="handleDiscussCompanySuggestionPointerDown($event, item)"
+                        @pointermove="moveDiscussCompanySuggestionPointer"
+                        @pointerup.prevent.stop="endDiscussCompanySuggestionPointer(item)"
+                        @pointercancel="cancelDiscussCompanySuggestionPointer"
+                        @click.prevent.stop="selectDiscussCompanySuggestion(item)"
+                        @keydown.enter.prevent="selectDiscussCompanySuggestion(item)"
+                        @keydown.space.prevent="selectDiscussCompanySuggestion(item)">
+                        <div class="suggestion-title">[[ item.value ]]</div>
+                        <div class="suggestion-meta">
+                            <span v-if="item.inn">ИНН [[ item.inn ]]</span>
+                            <span v-if="item.address">[[ item.address ]]</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="field">
+            <label for="discuss-task">Коротко о задаче</label>
+            <textarea id="discuss-task" rows="2" maxlength="2000"
+                placeholder="Например, долго готовим предложения клиентам"
+                v-model="discussForm.comment"></textarea>
+        </div>
+
+        <div class="discuss-modal-footer">
+            <button type="submit" class="action" :disabled="isSendingDiscuss">
+                [[ discussSubmitLabel ]]
+            </button>
+
+            <p class="form-error" v-if="discussError" role="alert">{% include 'public/error.html' %}</p>
+            <p class="discuss-modal-note">Нажимая кнопку, вы соглашаетесь на обработку данных для связи по заявке.</p>
+        </div>
+    </form>
+  </div>
+</dialog>
