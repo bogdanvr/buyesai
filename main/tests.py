@@ -72,6 +72,7 @@ class SendFormViewTests(TestCase):
                 {
                     "form_type": "hero",
                     "payload": {
+                        "consent": True,
                         "name": "Иван",
                         "phone": "+79990000000",
                         "company": "Acme",
@@ -153,6 +154,7 @@ class SendFormViewTests(TestCase):
                 {
                     "form_type": "hero",
                     "payload": {
+                        "consent": True,
                         "session_id": "session-with-lead",
                         "name": "Иван",
                         "phone": "+79990000000",
@@ -186,6 +188,7 @@ class SendFormViewTests(TestCase):
                 {
                     "form_type": "hero",
                     "payload": {
+                        "consent": True,
                         "name": "Иван",
                         "phone": "+79990000000",
                         "company": "Acme",
@@ -211,6 +214,7 @@ class SendFormViewTests(TestCase):
                 {
                     "form_type": "hero",
                     "payload": {
+                        "consent": True,
                         "external_id": "chat-user-123",
                         "name": "Иван",
                         "phone": "+79990000000",
@@ -225,6 +229,7 @@ class SendFormViewTests(TestCase):
                 {
                     "form_type": "consultant",
                     "payload": {
+                        "consent": True,
                         "external_id": "chat-user-123",
                         "name": "Иван Петров",
                         "phone": "+79990000000",
@@ -252,6 +257,7 @@ class SendFormViewTests(TestCase):
                 {
                     "form_type": "hero",
                     "payload": {
+                        "consent": True,
                         "name": "Иван",
                         "phone": "+7 (999) 000-00-00",
                     },
@@ -265,6 +271,7 @@ class SendFormViewTests(TestCase):
                 {
                     "form_type": "hero",
                     "payload": {
+                        "consent": True,
                         "name": "Иван",
                         "phone": "8 999 000 00 00",
                         "email": "ivan@example.com",
@@ -291,6 +298,7 @@ class SendFormViewTests(TestCase):
                 {
                     "form_type": "hero",
                     "payload": {
+                        "consent": True,
                         "name": "Иван",
                         "phone": "+7 (999) 000-00-00",
                     },
@@ -305,6 +313,7 @@ class SendFormViewTests(TestCase):
                 {
                     "form_type": "hero",
                     "payload": {
+                        "consent": True,
                         "name": "Иван Петров",
                         "phone": "8 999 000 00 00",
                         "company_data": {
@@ -335,6 +344,7 @@ class SendFormViewTests(TestCase):
                 {
                     "form_type": "quiz",
                     "payload": {
+                        "consent": True,
                         "name": "Петр",
                         "phone": "+79991111111",
                         "company": "ACME",
@@ -349,6 +359,7 @@ class SendFormViewTests(TestCase):
                 {
                     "form_type": "plan",
                     "payload": {
+                        "consent": True,
                         "name": "Сергей",
                         "phone": "+79992222222",
                         "company": "acme",
@@ -371,6 +382,7 @@ class SendFormViewTests(TestCase):
                 {
                     "form_type": "hero",
                     "payload": {
+                        "consent": True,
                         "name": "Мария",
                         "phone": "+79993334455",
                         "company_data": {
@@ -438,6 +450,7 @@ class SendFormViewTests(TestCase):
                 {
                     "form_type": "hero",
                     "payload": {
+                        "consent": True,
                         "name": "Иван",
                         "phone": "+79990000000",
                         "company": "Энергоэксперт",
@@ -508,6 +521,7 @@ class SendFormViewTests(TestCase):
                 {
                     "form_type": "hero",
                     "payload": {
+                        "consent": True,
                         "name": "Иван",
                         "phone": "+79990000000",
                         "company": "Энергоэксперт",
@@ -591,6 +605,7 @@ class SendFormViewTests(TestCase):
             data=json.dumps({
                 "form_type": "hero",
                 "payload": {
+                    "consent": True,
                     "name": "Иван", "phone": "+79990000000", "company": "Компания",
                     "company_data": {"name": "Компания", "inn": "5503190710", "director": {}},
                 },
@@ -611,7 +626,7 @@ class SendFormViewTests(TestCase):
         with self.assertLogs("main.views", level="ERROR"):
             response = self.client.post(
                 reverse("send_form"),
-                data=json.dumps({"form_type": "plan", "payload": {"phone": "+79990000000", "message": "Нужен план"}}),
+                data=json.dumps({"form_type": "plan", "payload": {"consent": True, "phone": "+79990000000", "message": "Нужен план"}}),
                 content_type="application/json",
                 HTTP_REFERER="https://example.com/?utm_source=test",
             )

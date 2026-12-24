@@ -67,12 +67,12 @@
         </div>
 
         <div class="discuss-modal-footer">
+            {% include "public/consent.html" with consent="discussConsent" tried="discussTriedSubmit" %}
             <button type="submit" class="action" :disabled="isSendingDiscuss">
                 [[ discussSubmitLabel ]]
             </button>
 
             <p class="form-error" v-if="discussError" role="alert">{% include 'public/error.html' %}</p>
-            <p class="discuss-modal-note">Нажимая кнопку, вы соглашаетесь на обработку данных для связи по заявке.</p>
         </div>
     </form>
   </div>

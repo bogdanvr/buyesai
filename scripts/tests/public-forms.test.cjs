@@ -27,6 +27,9 @@ test('audit rejects partial numbers, accepts just a phone and prevents a second 
     await app.submitHeroForm();
     assert.equal(calls.length, 0);
     app.phone = app.formatPhone('89000000001');
+    await app.submitHeroForm();
+    assert.equal(calls.length, 0);
+    app.heroConsent = true;
     await Promise.all([app.submitHeroForm(), app.submitHeroForm()]);
     await app.submitHeroForm();
     assert.equal(app.sent, true);
@@ -44,6 +47,7 @@ test('failed audit keeps the optional details for retry', async () => {
         assert.equal(payload.direction, 'Маркетинг');
     });
     app.phone = app.formatPhone('89000000002');
+    app.heroConsent = true;
     app.company = 'Альфа';
     app.direction = 'Маркетинг';
     await app.submitHeroForm();

@@ -55,9 +55,9 @@
                         </select>
                     </div>
                 </details>
+                {% include "public/consent.html" with consent="heroConsent" tried="heroTriedSubmit" %}
                 <button type="submit" class="action" :disabled="isSending">[[ isSending ? 'Отправляем…' : 'Получить бесплатный аудит' ]]</button>
                 <p v-if="heroError" class="form-error" role="alert">{% include 'public/error.html' %}</p>
-                <small>Нажимая кнопку, вы соглашаетесь на обработку данных для связи по заявке.</small>
             </form>
         </template>
     </div>

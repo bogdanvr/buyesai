@@ -11,7 +11,7 @@ class PublicPagesTests(TestCase):
     def test_public_pages_and_sitemap(self):
         sitemap = self.client.get("/sitemap.xml")
         self.assertEqual(sitemap.status_code, 200)
-        paths = [reverse(page) for page in ("main", "solutions", "cases", "about", "contacts")]
+        paths = [reverse(page) for page in ("main", "solutions", "cases", "about", "contacts", "privacy")]
         paths.extend(reverse("case_detail", args=[slug]) for slug in CASES)
         paths.extend(reverse("solution_detail", args=[slug]) for slug in SOLUTIONS)
         for path in paths:
@@ -27,6 +27,8 @@ class PublicPagesTests(TestCase):
 
     def test_every_case_is_linked_in_both_directions(self):
         home = self.client.get("/")
+        self.assertContains(home, 'class="form-consent"', count=4)
+        self.assertContains(home, 'href="/privacy/"', count=5)
         self.assertContains(home, 'class="hero-form"')
         for slug, project in CASES.items():
             case = reverse("case_detail", args=[slug])
@@ -56,7 +58,7 @@ class PublicPagesTests(TestCase):
             self.assertEqual(response.status_code, 200)
 
         payload = {
-            **details, "phone": "+7 (900) 000-00-01", "context": "Продажи",
+            **details, "consent": True, "phone": "+7 (900) 000-00-01", "context": "Продажи",
             "topic": "Обсудить похожий проект", "message": "Помочь с заявками",
         }
         result = client.post(
@@ -69,6 +71,15 @@ class PublicPagesTests(TestCase):
         self.assertEqual(lead.payload["context"], "Продажи")
         self.assertEqual(lead.utm_data, details["utm_data"])
         self.assertEqual([item["event"] for item in lead.history], ["case_viewed", "form_started", "form_submitted"])
+
+    def test_missing_consent_rejects_submission(self):
+        response = self.client.post(
+            reverse("send_form"),
+            {"form_type": "plan", "payload": {"phone": "+79990000000"}},
+            content_type="application/json",
+        )
+        self.assertEqual(response.json()["error"], "consent_required")
+        self.assertFalse(FormSubmission.objects.exists())
 
     def test_incomplete_phone_does_not_count_as_conversion(self):
         response = self.client.post(
@@ -85,7 +96,7 @@ class PublicPagesTests(TestCase):
         def send(phone, **data):
             result = self.client.post(
                 reverse("send_form"),
-                {"form_type": "discuss", "payload": {"phone": phone, "session_id": "shared", **data}},
+                {"form_type": "discuss", "payload": {"consent": True, "phone": phone, "session_id": "shared", **data}},
                 content_type="application/json",
             )
             return result.json()["crm_lead_id"]

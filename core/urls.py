@@ -68,6 +68,7 @@ urlpatterns = [
     path("cases/", public_page, {"page": "cases"}, name="cases"),
     path("cases/<slug:slug>/", public_page, {"page": "case"}, name="case_detail"),
     path("about/", public_page, {"page": "about"}, name="about"),
+    path("privacy/", public_page, {"page": "privacy"}, name="privacy"),
     path("contacts/", public_page, {"page": "contacts"}, name="contacts"),
     path("send_form", sendform_view, name="send_form"),
     path("api/site-tracking/session/", track_website_session_view, name="track_website_session"),

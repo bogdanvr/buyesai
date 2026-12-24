@@ -10,10 +10,24 @@
             <div>
                 <a class="contact-number" href="tel:{{ main_contact.phone|default:'+79136352211' }}">{{ main_contact.visible_phone|default:'+7 (913) 635-22-11' }}</a>
                 <p class="lede">На связи с 10:00 до 19:00 МСК</p>
-                {% if main_contact.address %}<p class="lede">{{ main_contact.address }}</p>{% endif %}
                 <button class="more" @click="openDiscuss('Заказать звонок')">Заказать звонок</button>
             </div>
         </div>
+        <section class="company-details">
+            <h2>Реквизиты ООО «Байес»</h2>
+            <dl>
+                <dt>Полное наименование</dt>
+                <dd>Общество с ограниченной ответственностью «Байес»</dd>
+                <dt>ИНН</dt><dd>5503282833</dd>
+                <dt>КПП</dt><dd>550301001</dd>
+                <dt>Расчётный счёт (рубли)</dt><dd>40702810623320002974</dd>
+                <dt>Банк</dt><dd>Филиал «Новосибирский» АО «Альфа-Банк»</dd>
+                <dt>ИНН банка</dt><dd>7728168971</dd>
+                <dt>БИК</dt><dd>045004774</dd>
+                <dt>Корреспондентский счёт</dt><dd>30101810600000000774</dd>
+                <dt>Адрес банка</dt><dd>644043, г. Омск, ул. Красный Путь, д. 61</dd>
+            </dl>
+        </section>
     </div>
 </section>
 {% endblock %}

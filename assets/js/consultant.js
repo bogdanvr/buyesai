@@ -35,6 +35,7 @@
                 },
                 leadSending: false,
                 leadSent: false,
+                leadConsent: false,
                 leadTriedSubmit: false,
                 showLeadForm: false,
                 messageCounter: 0,
@@ -357,12 +358,14 @@
             async submitLead() {
                 if (this.leadSending || this.leadSent) return;
                 this.leadTriedSubmit = true;
+                if (!this.leadConsent) return;
                 if (!this.isLeadFormValid) {
                     return;
                 }
                 this.leadSending = true;
                 try {
                     await window.submitBuyesForm('consultant_lead', {
+                        consent: this.leadConsent,
                         topic: 'Заявка из чата',
                         ...this.leadForm,
                         message: this.leadForm.comment || '',

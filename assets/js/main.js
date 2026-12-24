@@ -12,6 +12,7 @@ createApp({
             heroError: false,
             isSending: false,
             sent: false,
+            heroConsent: false,
             heroTriedSubmit: false,
             companySuggestions: [],
             isCompanySuggesting: false,
@@ -43,6 +44,7 @@ createApp({
             },
             isSendingPlan: false,
             planSent: false,
+            planConsent: false,
             planTriedSubmit: false,
             discussForm: {
                 name: '',
@@ -66,6 +68,7 @@ createApp({
             selectedDiscussCompanyData: null,
             isSendingDiscuss: false,
             discussSent: false,
+            discussConsent: false,
             discussTriedSubmit: false,
             outsideClickHandler: null,
 
@@ -790,6 +793,7 @@ createApp({
         async submitHeroForm() {
             if (this.isSending || this.sent) return;
             this.heroTriedSubmit = true;
+            if (!this.heroConsent) return;
             this.heroError = false;
             if (!this.isHeroPhoneValid) {
                 document.getElementById('hero-phone').focus();
@@ -803,6 +807,7 @@ createApp({
             this.isSending = true;
             try {
                 await window.submitBuyesForm('hero', {
+                    consent: this.heroConsent,
                     name,
                     phone,
                     company,
@@ -811,6 +816,7 @@ createApp({
                 });
                 this.sent = true;
                 this.heroTriedSubmit = false;
+            this.heroConsent = false;
             } catch (e) {
                 this.heroError = true;
                 console.error(e);
@@ -822,6 +828,7 @@ createApp({
             if (this.isSendingPlan || this.planSent) return;
             this.planError = false;
             this.planTriedSubmit = true;
+            if (!this.planConsent) return;
             if (!this.isPlanPhoneValid) {
                 document.getElementById('plan-phone').focus();
                 return;
@@ -829,12 +836,14 @@ createApp({
             this.isSendingPlan = true;
             try {
                 await window.submitBuyesForm('plan', {
+                    consent: this.planConsent,
                     ...this.PlanForm,
                     ...this.buildCompanyPayload(this.PlanForm.company, null),
                     message: this.PlanForm.comment || '',
                 });
                 this.planSent = true;
                 this.planTriedSubmit = false;
+            this.planConsent = false;
                 this.PlanForm = { name: '', phone: '', company: '', comment: '' };
             } catch (e) {
                 this.planError = true;
@@ -849,6 +858,7 @@ createApp({
             this.discussSent = false;
             this.discussError = false;
             this.discussTriedSubmit = false;
+            this.discussConsent = false;
             this.estimate = includeEstimate ? {
                 operations: this.volume,
                 minutes: this.minutes,
@@ -866,6 +876,7 @@ createApp({
             if (this.isSendingDiscuss || this.discussSent) return;
             this.discussError = false;
             this.discussTriedSubmit = true;
+            if (!this.discussConsent) return;
             if (!this.isDiscussPhoneValid) {
                 document.getElementById('discuss-phone').focus();
                 return;
@@ -873,6 +884,7 @@ createApp({
             this.isSendingDiscuss = true;
             try {
                 await window.submitBuyesForm('discuss', {
+                    consent: this.discussConsent,
                     ...this.discussForm,
                     ...this.buildCompanyPayload(this.discussForm.company, this.selectedDiscussCompanyData),
                     topic: this.discussTopic,
@@ -881,6 +893,7 @@ createApp({
                 });
                 this.discussSent = true;
                 this.discussTriedSubmit = false;
+            this.discussConsent = false;
                 this.discussForm = { name: '', phone: '', company: '', comment: '' };
                 this.selectedDiscussCompanyData = null;
             } catch (e) {

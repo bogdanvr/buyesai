@@ -14,9 +14,9 @@
             <p role="alert" class="form-error" v-if="planTriedSubmit && !isPlanPhoneValid">Введите номер в формате +7 (999) 999-99-99</p>
             <label for="plan-task">Задача</label>
             <textarea id="plan-task" rows="2" maxlength="2000" v-model="PlanForm.comment" placeholder="Что занимает больше всего времени?"></textarea>
+            {% include "public/consent.html" with consent="planConsent" tried="planTriedSubmit" %}
             <button type="submit" class="action" :disabled="isSendingPlan">[[ isSendingPlan ? 'Отправляем…' : 'Получить бесплатный аудит' ]]</button>
             <p v-if="planError" class="form-error" role="alert">{% include 'public/error.html' %}</p>
-            <small>Нажимая кнопку, вы соглашаетесь на обработку данных для связи по заявке.</small>
         </form>
         <div v-else role="status">
             <h3>Спасибо, заявка принята</h3>

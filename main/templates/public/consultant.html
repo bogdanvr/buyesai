@@ -68,12 +68,10 @@
                         <textarea rows="2" placeholder="Например: лиды, поддержка, склад"
                             v-model="leadForm.comment"></textarea>
                     </div>
+                    {% include "public/consent.html" with consent="leadConsent" tried="leadTriedSubmit" %}
                     <button type="button" class="consultant-lead-btn" @click="submitLead" :disabled="leadSending">
                         [[ leadSubmitLabel ]]
                     </button>
-                    <div class="consultant-lead-note">
-                        Нажимая на кнопку, вы соглашаетесь с обработкой персональных данных.
-                    </div>
                 </div>
             </div>
 

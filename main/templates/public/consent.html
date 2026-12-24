@@ -1,0 +1,7 @@
+<div class="form-consent">
+    <label>
+        <input type="checkbox" v-model="{{ consent }}" required>
+        <span>Я даю ООО «Байес» согласие на обработку моих персональных данных для ответа на заявку в соответствии с <a href="{% url 'privacy' %}" target="_blank" rel="noopener">политикой обработки персональных данных</a>.</span>
+    </label>
+    <p class="form-error" role="alert" v-if="{{ tried }} && !{{ consent }}">Подтвердите согласие на обработку данных.</p>
+</div>

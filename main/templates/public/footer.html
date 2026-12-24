@@ -18,6 +18,7 @@
             <div>
                 <a href="{% url 'contacts' %}">Контакты</a>
                 <a href="tel:{{ main_contact.phone|default:'+79136352211' }}">{{ main_contact.visible_phone|default:'+7 (913) 635-22-11' }}</a>
+                <a href="{% url 'privacy' %}">Политика обработки персональных данных</a>
                 <span>10:00–19:00 МСК</span>
             </div>
         </div>

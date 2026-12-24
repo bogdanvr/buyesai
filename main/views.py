@@ -434,6 +434,9 @@ def sendform_view(request):
     if len(phone_digits) != 11 or not phone_digits.startswith("7"):
         return JsonResponse({"error": "phone_required"}, status=400)
 
+    if clean_payload.get("consent") is not True:
+        return JsonResponse({"error": "consent_required"}, status=400)
+
     tracking_session = None
     try:
         tracking_session = _get_tracking_session(request, clean_payload)

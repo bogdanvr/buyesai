@@ -226,3 +226,35 @@
     .gauge { font-size: clamp(12px, 3.4vw, 14px); }
     .highlight { font-size: 15px; }
 }
+
+:is(dialog, .audit, .consultant-lead) .form-consent label {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    font-size: 14px;
+    line-height: 1.45;
+    cursor: pointer;
+}
+.form-consent input[type="checkbox"] {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    margin: 2px 0 0;
+    accent-color: var(--accent);
+    cursor: pointer;
+}
+.form-consent input:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
+.form-consent a, .privacy a[href^="tel"] { text-decoration: underline; }
+.company-details, .privacy { overflow-wrap: anywhere; }
+.company-details { margin-top: 56px; }
+.company-details h2, .privacy h2 { font-size: clamp(24px, 3vw, 36px); margin: 32px 0 16px; }
+.company-details dl { display: grid; grid-template-columns: minmax(0, 1fr) 2fr; gap: 14px 28px; }
+.company-details dd { margin: 0; }
+.company-details dt { font-weight: 600; }
+.privacy h1 { font-size: clamp(30px, 5vw, 64px); }
+.privacy p { max-width: 74ch; line-height: 1.6; margin-bottom: 16px; }
+@media (max-width: 620px) {
+    .company-details dl { display: block; }
+    .company-details dt { margin: 16px 0 4px; }
+}
