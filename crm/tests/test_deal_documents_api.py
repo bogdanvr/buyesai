@@ -213,6 +213,7 @@ class DealDocumentsApiTests(APITestCase):
         self.assertEqual(response.data["generated_document_type"], "invoice")
         self.assertTrue(response.data["editable_generated_document"])
         self.assertEqual(response.data["settlement_document_id"], invoice.pk)
+        self.assertEqual(response.data["generator_payload"]["currency"], invoice.currency)
         self.assertEqual(response.data["generator_payload"]["executor_company_id"], self.own_company.pk)
         self.assertEqual(response.data["generator_payload"]["contract_id"], self.contract_latest.pk)
 

@@ -199,3 +199,104 @@ body.crm-startup-screen-active {overflow:hidden}
   .crm-sheet-body :is(input,textarea,select) {font-size:16px}
   .crm-commands [data-manager-notifications]>div.fixed {bottom:78px}
 }
+
+/* Company settlements and deal billing */
+#company-settlements-panel, .billing-dialog {
+  container-type: inline-size;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.billing-action, .settlement-toolbar :is(input, select) {
+  min-width: 0;
+  max-width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  font-size: 13px;
+  transition: border-color .15s;
+}
+.billing-action:hover, .settlement-toolbar :is(input, select):focus {
+  border-color: var(--accent);
+}
+.settlement-overview {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+  margin: 18px 0;
+  padding: 16px 0;
+  border-block: 1px solid var(--line);
+}
+.settlement-overview span {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+}
+.settlement-overview strong { font-size: 14px; }
+.settlement-overview > div:first-child strong { color: var(--accent); }
+.settlement-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.settlement-toolbar button {
+  padding: 8px 0;
+  margin-right: 8px;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 600;
+}
+.settlement-toolbar button[aria-pressed=true] {
+  border-color: var(--accent);
+  color: var(--text);
+}
+.settlement-toolbar input { flex: 1 1 190px; }
+.settlement-toolbar select { flex: 0 1 160px; }
+.settlement-row { padding: 16px 0; border-bottom: 1px solid var(--soft-line); }
+.settlement-row:last-child { border: 0; padding-bottom: 0; }
+.settlement-row select option { background: var(--panel); color: var(--text); }
+.settlement-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.settlement-form > :is(div:first-child,p,button) { grid-column: 1 / -1; }
+.settlement-form > button { justify-self: start; }
+.settlement-form label, .billing-dialog label { min-width: 0; }
+.billing-dialog {
+  display: flex;
+  flex-direction: column;
+  max-height: 100%;
+  overflow: hidden;
+}
+.billing-dialog header, .billing-dialog footer { flex-shrink: 0; }
+.billing-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 84px 76px 116px minmax(126px, auto) 40px;
+  align-items: end;
+  gap: 10px;
+  padding-top: 12px;
+  margin-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.billing-line textarea { display: block; min-height: 40px; }
+.billing-subtotal { text-align: right; }
+.billing-subtotal strong { display: block; line-height: 40px; }
+.billing-total { margin-right: auto; }
+.billing-total strong { margin-left: 8px; }
+@container (max-width: 700px) {
+  .settlement-overview { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .settlement-form { grid-template-columns: minmax(0,1fr); }
+  .billing-line { grid-template-columns: 1fr 1fr 1.4fr; }
+  .billing-line label:first-child, .billing-total { grid-column: 1 / -1; width: 100%; }
+  .billing-subtotal { grid-column: span 2; text-align: left; }
+  .billing-line button { justify-self: end; }
+  .billing-dialog footer button { flex: 1 1 auto; padding-inline: 8px; }
+}
+@container (max-width: 420px) {
+  .settlement-toolbar :is(select,input) { flex: 1 1 100%; }
+  .settlement-form .grid, .billing-dialog .grid { grid-template-columns: minmax(0,1fr); }
+}

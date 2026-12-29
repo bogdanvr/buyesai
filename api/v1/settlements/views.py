@@ -216,6 +216,19 @@ class SettlementAllocationViewSet(ModelViewSet):
         return queryset
 
 
+def settlement_stats_with_currencies(documents):
+    stats = build_settlement_stats(documents)
+    groups = {}
+    for document in documents:
+        groups.setdefault(document.currency, []).append(document)
+    # Keep the original aggregate for existing API clients.
+    stats["by_currency"] = {
+        currency: build_settlement_stats(items) if len(groups) > 1 else stats.copy()
+        for currency, items in sorted(groups.items())
+    }
+    return stats
+
+
 class SettlementSummaryAPIView(APIView):
     def get(self, request):
         client_id = request.query_params.get("client")
@@ -227,7 +240,7 @@ class SettlementSummaryAPIView(APIView):
             queryset = queryset.filter(contract_id=contract_id)
 
         documents = list(queryset)
-        overview = build_settlement_stats(documents)
+        overview = settlement_stats_with_currencies(documents)
         contract_groups = {}
         for document in documents:
             key = document.contract_id or "no_contract"
@@ -237,7 +250,7 @@ class SettlementSummaryAPIView(APIView):
         for key, items in contract_groups.items():
             first_document = items[0]
             contract = getattr(first_document, "contract", None)
-            stats = build_settlement_stats(items)
+            stats = settlement_stats_with_currencies(items)
             contracts.append(
                 {
                     "contract_id": contract.pk if contract else None,

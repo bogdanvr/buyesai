@@ -842,6 +842,7 @@ def deal_document_generator_context(deal_document: DealDocument) -> dict:
             "contract_id": normalized_payload.get("contract_id", settlement_document.contract_id),
             "items": items,
             "number": settlement_document.number,
+            "currency": settlement_document.currency,
             "document_date": _format_date_short(settlement_document.document_date),
         },
     }

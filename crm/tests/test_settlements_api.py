@@ -83,6 +83,21 @@ class SettlementsApiTests(APITestCase):
             with ZipFile(handle) as archive:
                 return archive.read("word/document.xml").decode("utf-8")
 
+    def test_summary_separates_currencies_for_company_and_unassigned_documents(self):
+        for currency, amount in [("RUB", "200.00"), ("KZT", "510.00")]:
+            response = self.client.post(
+                reverse("settlement-documents-list"),
+                {"client": self.company.pk, "document_type": "incoming_payment",
+                 "document_date": "2026-03-30", "currency": currency, "amount": amount},
+                format="json",
+            )
+            self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+
+        response = self.client.get(f"{reverse('settlement-summary')}?client={self.company.pk}")
+        for stats in (response.data["overview"], response.data["contracts"][0]["stats"]):
+            self.assertEqual(stats["by_currency"]["RUB"]["balance"], Decimal("-200.00"))
+            self.assertEqual(stats["by_currency"]["KZT"]["balance"], Decimal("-510.00"))
+
     def test_old_advance_is_automatically_offset_when_act_is_created(self):
         payment_response = self.client.post(
             reverse("settlement-documents-list"),
