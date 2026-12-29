@@ -127,6 +127,8 @@ class DealActLineItemSerializer(serializers.Serializer):
 
 
 class DealActGenerateSerializer(serializers.Serializer):
+    document_date = serializers.DateField(required=False)
+    due_date = serializers.DateField(required=False, allow_null=True)
     deal = serializers.PrimaryKeyRelatedField(queryset=Deal.objects.select_related("client"))
     executor_company = serializers.PrimaryKeyRelatedField(
         queryset=Client.objects.filter(company_type=Client.CompanyType.OWN)

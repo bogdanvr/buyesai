@@ -40,6 +40,8 @@ class DealDocumentViewSet(ModelViewSet):
         request_serializer.is_valid(raise_exception=True)
         service_kwargs = {
             "deal": request_serializer.validated_data["deal"],
+            "document_date": request_serializer.validated_data.get("document_date"),
+            "due_date": request_serializer.validated_data.get("due_date"),
             "executor_company": request_serializer.validated_data["executor_company"],
             "items": request_serializer.validated_data["items"],
             "uploaded_by": request.user,
@@ -60,6 +62,8 @@ class DealDocumentViewSet(ModelViewSet):
         request_serializer.is_valid(raise_exception=True)
         service_kwargs = {
             "deal": request_serializer.validated_data["deal"],
+            "document_date": request_serializer.validated_data.get("document_date"),
+            "due_date": request_serializer.validated_data.get("due_date"),
             "executor_company": request_serializer.validated_data["executor_company"],
             "items": request_serializer.validated_data["items"],
             "uploaded_by": request.user,

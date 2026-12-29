@@ -162,6 +162,7 @@ class SettlementDocumentViewSet(ModelViewSet):
 
     def get_queryset(self):
         queryset = SettlementDocument.objects.select_related("client", "contract", "deal").prefetch_related(
+            "deal_documents",
             "incoming_allocations__source_document",
             "outgoing_allocations__target_document",
         ).order_by("-document_date", "-id")

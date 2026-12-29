@@ -578,6 +578,8 @@
           dealDocumentsForActiveDeal: [],
           dealDocumentSendTarget: null,
           showDealActGenerator: false,
+          settlementGeneratorDeal: null,
+          registerExistingDocument: false,
           dealDocumentGeneratorType: "",
           dealDocumentGeneratorMode: "create",
           dealDocumentGeneratorTargetDocumentId: null,
@@ -939,11 +941,28 @@
             .slice()
             .sort((left, right) => String(left.name || "").localeCompare(String(right.name || ""), "ru"));
         },
+        settlementCanGenerate() {
+          return ["invoice", "realization"].includes(this.companySettlementDocumentForm.documentType);
+        },
+        settlementGenerateMode() {
+          return this.settlementCanGenerate && !this.registerExistingDocument;
+        },
+        generatorDealTitle() {
+          if (this.settlementGeneratorDeal) return this.settlementGeneratorDeal.title || this.settlementGeneratorDeal.name;
+          return this.forms.deals.title || this.editingDealItem?.title || "";
+        },
+        generatorDealAmount() {
+          const amount = this.settlementGeneratorDeal
+            ? this.settlementGeneratorDeal.amount
+            : this.forms.deals.amount || this.editingDealItem?.amount;
+          return this.parseFlexibleNumber(amount);
+        },
         dealActGeneratorCurrency() {
           if (this.dealDocumentGeneratorMode === "edit" && this.dealActGeneratorForm.currency) {
             return this.dealActGeneratorForm.currency;
           }
           if (this.selectedDealDocumentGeneratorContract?.currency) return this.selectedDealDocumentGeneratorContract.currency;
+          if (this.settlementGeneratorDeal) return this.forms.companies.currency || this.settlementGeneratorDeal.currency || "RUB";
           const companyId = this.toIntOrNull(this.forms.deals.companyId) || this.toIntOrNull(this.editingDealItem?.clientId);
           const company = (this.datasets.companies || []).find((item) => String(item.id) === String(companyId)) || null;
           return company?.currency || this.editingDealItem?.currency || "RUB";
@@ -5325,7 +5344,7 @@
           if (!companyId) {
             return;
           }
-          const payload = await this.apiRequest(`/api/v1/deals/?client=${companyId}&page_size=200`);
+          const payload = await this.allPages(`/api/v1/deals/?client=${companyId}&page_size=100`);
           const records = this.normalizePaginatedResponse(payload).map((item) => this.mapDeal(item));
           this.datasets.deals = this.mergeSectionRecords(this.datasets.deals, records);
         },
@@ -5506,7 +5525,16 @@
             }
           });
         },
+        async openSettlementGenerator() {
+          const deal = this.selectedCompanySettlementDeal();
+          if (!deal || Number(deal.clientId) !== Number(this.editingCompanyId)) {
+            return this.setUiError("Выберите сделку этой компании.", { modal: true });
+          }
+          const type = this.companySettlementDocumentForm.documentType === "invoice" ? "invoice" : "act";
+          await this.openDealDocumentGenerator(type, null, deal);
+        },
         toggleCompanySettlementDocumentForm() {
+          this.clearUiErrors({ modalOnly: true });
           const shouldOpen = !this.showCompanySettlementDocumentForm;
           this.showCompanySettlementDocumentForm = shouldOpen;
           if (!shouldOpen) {
@@ -5529,6 +5557,7 @@
           this.companySettlementDocumentForm.amount = amount.toFixed(2);
         },
         handleCompanySettlementDocumentTypeChange() {
+          this.clearUiErrors({ modalOnly: true });
           if (this.settlementDocumentIsRealization(this.companySettlementDocumentForm.documentType)) {
             if (!this.companySettlementDocumentForm.realizationStatus) {
               this.companySettlementDocumentForm.realizationStatus = "created";
@@ -5558,6 +5587,7 @@
           this.companySettlementContractGeneratorForm = this.defaultCompanySettlementContractGeneratorForm();
         },
         resetCompanySettlementDocumentForm() {
+          this.registerExistingDocument = false;
           this.companySettlementDocumentForm = {
             contractId: this.preferredCompanySettlementContractId(),
             dealId: null,
@@ -5674,6 +5704,7 @@
             contractName: item.contract_name || "Без договора",
             dealId: this.toIntOrNull(item.deal),
             dealTitle: item.deal_title || "",
+            dealDocumentId: this.toIntOrNull(item.deal_document_id),
             documentType: item.document_type || "",
             documentTypeLabel: item.document_type_label || "",
             flowDirection: item.flow_direction || "",
@@ -5796,15 +5827,8 @@
         companySettlementTargetDocuments() {
           return this.compatibleSettlementDocuments("canAllocateAsTarget", this.companySettlementAllocationForm.sourceDocumentId);
         },
-        async fetchSettlementRecords(resource, companyId) {
-          let url = `/api/v1/settlements/${resource}/?client=${companyId}&page_size=100`;
-          const records = [];
-          while (url) {
-            const page = await this.apiRequest(url);
-            records.push(...this.normalizePaginatedResponse(page));
-            url = page?.next;
-          }
-          return records;
+        fetchSettlementRecords(resource, companyId) {
+          return this.allPages(`/api/v1/settlements/${resource}/?client=${companyId}&page_size=100`);
         },
         async loadCompanySettlements() {
           const companyId = this.editingCompanyId;
@@ -5997,6 +6021,7 @@
           }
         },
         async createCompanySettlementDocument() {
+          if (this.settlementGenerateMode) return this.openSettlementGenerator();
           if (!this.editingCompanyId) {
             throw new Error("Сначала откройте компанию");
           }
@@ -6551,7 +6576,7 @@
             const [companyPayload, contractsPayload, ...dealPayloads] = await Promise.all([
               this.apiRequest(`/api/v1/client-documents/?client=${normalizedCompanyId}&page_size=100`),
               this.apiRequest(`/api/v1/settlements/contracts/?client=${normalizedCompanyId}&page_size=100`),
-              ...companyDeals.map((deal) => this.apiRequest(`/api/v1/deal-documents/?deal=${deal.id}&page_size=100`)),
+              ...companyDeals.map((deal) => this.allPages(`/api/v1/deal-documents/?deal=${deal.id}&page_size=100`)),
             ]);
             if (normalizedCompanyId !== this.communicationsSelectedCompanyId) return;
             const companyRecords = this.normalizePaginatedResponse(companyPayload).map((item) => (
@@ -6841,10 +6866,10 @@
             }
           }
         },
-        async openCommunicationsFromDealDocument(documentItem) {
+        async openCommunicationsFromDealDocument(documentItem, settlement = null) {
           const documentId = this.toIntOrNull(documentItem?.id);
-          const dealId = this.toIntOrNull(this.editingDealId);
-          const companyId = this.toIntOrNull(this.forms.deals.companyId);
+          const dealId = this.toIntOrNull(settlement ? settlement.dealId : this.editingDealId);
+          const companyId = this.toIntOrNull(settlement ? this.editingCompanyId : this.forms.deals.companyId);
           if (!documentId || !dealId || !companyId) {
             this.setUiError("Не удалось определить счет или компанию для отправки.", { modal: true });
             return;
@@ -10343,6 +10368,7 @@
           }
 
           if (event.key === "Escape") {
+            if (this.showDealActGenerator) { event.preventDefault(); this.closeDealActGenerator(); return; }
             if (this.showDealDocumentSendSidebar) { this.closeDealDocumentSendSidebar(); return; }
             if (this.showManagerNotifications) {
               event.preventDefault();
@@ -11999,11 +12025,11 @@
           return this.toIntOrNull(activeContract?.id || this.dealDocumentGeneratorContracts[0]?.id);
         },
         defaultDealActLineDescription() {
-          return String(this.forms.deals.title || this.editingDealItem?.title || "").trim() || "Услуги по сделке";
+          return String(this.generatorDealTitle || "").trim() || "Услуги по сделке";
         },
         defaultDealActLineQuantity(rateOverride = null) {
           const hourlyRate = Number(rateOverride ?? this.selectedDealDocumentGeneratorHourlyRate ?? 0);
-          const amount = this.parseFlexibleNumber(this.forms.deals.amount || this.editingDealItem?.amount);
+          const amount = this.generatorDealAmount;
           if (hourlyRate > 0 && amount > 0) {
             return (amount / hourlyRate).toFixed(2);
           }
@@ -12014,7 +12040,7 @@
           if (hourlyRate > 0) {
             return hourlyRate.toFixed(2);
           }
-          const amount = this.parseFlexibleNumber(this.forms.deals.amount || this.editingDealItem?.amount);
+          const amount = this.generatorDealAmount;
           return amount > 0 ? amount.toFixed(2) : "";
         },
         createDealActGeneratorItem(overrides = {}) {
@@ -12079,6 +12105,7 @@
           this.applyDealDocumentGeneratorContractDefaults({ force: true });
         },
         resetDealDocumentGeneratorState() {
+          this.settlementGeneratorDeal = null;
           this.showDealActGenerator = false;
           this.dealDocumentGeneratorType = "";
           this.dealDocumentGeneratorMode = "create";
@@ -12094,7 +12121,9 @@
         resetDealActGeneratorForm() {
           this.dealActGeneratorForm = {
             executorCompanyId: this.preferredOwnCompanyId(),
-            contractId: this.preferredDealDocumentGeneratorContractId(),
+            contractId: this.settlementGeneratorDeal
+              ? this.companySettlementDocumentForm.contractId
+              : this.preferredDealDocumentGeneratorContractId(),
             items: [this.createDealActGeneratorItem()],
           };
           this.applyDealDocumentGeneratorContractDefaults({ force: true });
@@ -12119,8 +12148,8 @@
           const records = this.normalizePaginatedResponse(payload).map((item) => this.mapClient(item));
           this.datasets.companies = this.mergeSectionRecords(this.datasets.companies, records);
         },
-        async openDealDocumentGenerator(type = "act", source = null) {
-          if (!this.editingDealId || this.isDealDocumentUploading || this.isDealActGenerating || this.isDealActGeneratorPreparing) {
+        async openDealDocumentGenerator(type = "act", source = null, settlementDeal = null) {
+          if (!(settlementDeal?.id || this.editingDealId) || this.isDealDocumentUploading || this.isDealActGenerating || this.isDealActGeneratorPreparing) {
             return;
           }
           this.dealDocumentGeneratorType = String(type || "act").trim() === "invoice" ? "invoice" : "act";
@@ -12128,7 +12157,13 @@
           this.clearUiErrors({ modalOnly: true });
           try {
             await this.ensureOwnCompaniesLoaded();
-            await this.loadDealDocumentGeneratorContracts();
+            if (settlementDeal) {
+              if (Number(settlementDeal.clientId) !== Number(this.editingCompanyId)) return;
+              this.dealDocumentGeneratorContracts = this.companySettlementContracts;
+            } else {
+              await this.loadDealDocumentGeneratorContracts();
+            }
+            this.settlementGeneratorDeal = settlementDeal;
             this.dealDocumentGeneratorMode = "create";
             this.dealDocumentGeneratorTargetDocumentId = null;
             this.dealDocumentGeneratorTargetName = "";
@@ -12138,6 +12173,9 @@
             } else {
               this.resetDealActGeneratorForm();
             }
+            const today = new Date();
+            this.dealActGeneratorForm.documentDate = new Date(today.getTime() - today.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+            this.dealActGeneratorForm.dueDate = "";
             this.showDealActGenerator = true;
           } catch (error) {
             this.setUiError(`Ошибка подготовки ${this.dealDocumentGeneratorMeta.openErrorLabel}: ${error.message}`, { modal: true });
@@ -12245,7 +12283,11 @@
             throw new Error(this.dealDocumentGeneratorMeta.emptyItemsMessage);
           }
           return {
-            deal: this.editingDealId,
+            deal: this.settlementGeneratorDeal?.id || this.editingDealId,
+            ...(this.dealDocumentGeneratorMode === "create" ? {
+              document_date: this.dealActGeneratorForm.documentDate || undefined,
+              due_date: this.dealActGeneratorForm.dueDate || null,
+            } : {}),
             executor_company: executorCompanyId,
             contract: this.toIntOrNull(this.dealActGeneratorForm.contractId),
             items: normalizedItems,
@@ -12493,7 +12535,8 @@
           }
         },
         async generateDealDocumentFromGenerator() {
-          if (!this.editingDealId) {
+          const settlementDeal = this.settlementGeneratorDeal;
+          if (this.isDealActGenerating || !(settlementDeal?.id || this.editingDealId)) {
             return;
           }
           this.isDealActGenerating = true;
@@ -12504,6 +12547,16 @@
               method: "POST",
               body: payload,
             });
+            if (settlementDeal) {
+              if (Number(this.editingCompanyId) !== Number(settlementDeal.clientId)) return;
+              this.resetDealDocumentGeneratorState();
+              this.showCompanySettlementDocumentForm = false;
+              this.resetCompanySettlementDocumentForm();
+              this.resetSettlementFilters();
+              await this.loadCompanySettlements();
+              this.scrollPanelIntoView(`settlement-document-${created.settlement_document_id}`);
+              return;
+            }
             const mappedDocument = this.mapDealDocument(created);
             if (this.dealDocumentGeneratorMode === "edit") {
               this.dealDocumentsForActiveDeal = (this.dealDocumentsForActiveDeal || []).map((item) => (

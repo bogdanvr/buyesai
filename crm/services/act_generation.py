@@ -962,6 +962,8 @@ def _generate_deal_service_document(
     file_prefix: str,
     builder,
     realization_status: str = "",
+    document_date: date | None = None,
+    due_date: date | None = None,
 ) -> tuple[DealDocument, SettlementDocument]:
     client = getattr(deal, "client", None)
     if client is None:
@@ -991,7 +993,8 @@ def _generate_deal_service_document(
             deal=deal,
             document_type=document_type,
             title=settlement_title,
-            document_date=timezone.localdate(),
+            document_date=document_date or timezone.localdate(),
+            due_date=due_date,
             currency=resolved_currency,
             amount=amount,
             generator_payload=_generator_payload(executor_company=executor_company, contract=resolved_contract, items=line_items),
@@ -1111,9 +1114,13 @@ def generate_deal_act(
     contract: SettlementContract | None | object = AUTO_CONTRACT,
     items: list[ActLineItem | dict],
     uploaded_by=None,
+    document_date: date | None = None,
+    due_date: date | None = None,
 ) -> tuple[DealDocument, SettlementDocument]:
     return _generate_deal_service_document(
         deal=deal,
+        document_date=document_date,
+        due_date=due_date,
         executor_company=executor_company,
         contract=contract,
         items=items,
@@ -1134,9 +1141,13 @@ def generate_deal_invoice(
     contract: SettlementContract | None | object = AUTO_CONTRACT,
     items: list[ActLineItem | dict],
     uploaded_by=None,
+    document_date: date | None = None,
+    due_date: date | None = None,
 ) -> tuple[DealDocument, SettlementDocument]:
     return _generate_deal_service_document(
         deal=deal,
+        document_date=document_date,
+        due_date=due_date,
         executor_company=executor_company,
         contract=contract,
         items=items,

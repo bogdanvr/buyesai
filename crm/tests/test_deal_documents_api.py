@@ -181,6 +181,8 @@ class DealDocumentsApiTests(APITestCase):
             reverse("deal-documents-generate-invoice"),
             {
                 "deal": self.deal.pk,
+                "document_date": "2026-03-10",
+                "due_date": "2026-03-20",
                 "executor_company": self.own_company.pk,
                 "items": [
                     {
@@ -198,6 +200,12 @@ class DealDocumentsApiTests(APITestCase):
         invoice = SettlementDocument.objects.get(deal=self.deal, document_type=SettlementDocument.DocumentType.INVOICE)
         self.assertEqual(str(invoice.amount), "36000.00")
         self.assertEqual(invoice.number, "1235")
+        self.assertEqual(invoice.document_date.isoformat(), "2026-03-10")
+        self.assertEqual(invoice.due_date.isoformat(), "2026-03-20")
+        journal = self.client.get(reverse("settlement-documents-list"), {"deal": self.deal.pk})
+        row = next(item for item in journal.data["results"] if item["id"] == invoice.pk)
+        self.assertEqual(row["deal_document_id"], response.data["id"])
+        self.assertTrue(row["download_url"])
         self.assertEqual(invoice.title, "Счет на оплату")
         self.assertEqual(invoice.currency, "KZT")
         self.assertEqual(invoice.contract_id, self.contract_latest.pk)

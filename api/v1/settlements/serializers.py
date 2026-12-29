@@ -224,6 +224,13 @@ class SettlementDocumentSerializer(serializers.ModelSerializer):
     client_name = serializers.CharField(source="client.name", read_only=True)
     contract_name = serializers.SerializerMethodField()
     deal_title = serializers.CharField(source="deal.title", read_only=True)
+    deal_document_id = serializers.SerializerMethodField()
+
+    def get_deal_document_id(self, obj):
+        if not obj.deal_id:
+            return None
+        return next((item.pk for item in obj.deal_documents.all() if item.deal_id == obj.deal_id and item.file), None)
+
     document_type_label = serializers.CharField(source="get_document_type_display", read_only=True)
     flow_direction_label = serializers.CharField(source="get_flow_direction_display", read_only=True)
     realization_status_label = serializers.CharField(source="normalized_realization_status_label", read_only=True)
@@ -337,6 +344,7 @@ class SettlementDocumentSerializer(serializers.ModelSerializer):
             "contract_name",
             "deal",
             "deal_title",
+            "deal_document_id",
             "document_type",
             "document_type_label",
             "flow_direction",

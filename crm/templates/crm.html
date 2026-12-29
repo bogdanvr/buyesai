@@ -4611,7 +4611,7 @@
                   </div>
                   <div v-if="!settlementFormVisible && !isCompanySettlementsLoading" class="flex flex-wrap gap-2">
                     <button type="button" @click="openNewCompanySettlementContractForm" class="billing-action">+ Договор</button>
-                    <button type="button" @click="openSettlementAllocation()" class="billing-action">Закрыть документ</button>
+                    <button type="button" @click="openSettlementAllocation()" class="billing-action">Привязать оплату</button>
                     <button type="button" @click="toggleCompanySettlementDocumentForm" class="h-9 rounded-xl bg-crm-accent px-3 text-sm font-semibold hover:bg-crm-accentHover">+ Документ</button>
                   </div>
                 </div>
@@ -4761,13 +4761,20 @@
                     </div>
 
                     <div v-if="showCompanySettlementDocumentForm" class="settlement-form bg-crm-panel p-4 rounded-xl">
-                      <div class="flex justify-between gap-2"><strong>Новый документ</strong><button type="button" @click="toggleCompanySettlementDocumentForm" class="text-sm text-crm-muted">Отмена</button></div>
+                      <div class="flex justify-between gap-2"><strong>Новый документ</strong><button type="button" :disabled="isDealActGeneratorPreparing" @click="toggleCompanySettlementDocumentForm" class="text-sm text-crm-muted">Отмена</button></div>
                       <label class="block">
                         <span class="text-sm text-crm-muted">Тип документа</span>
                         <select v-model="companySettlementDocumentForm.documentType" @change="handleCompanySettlementDocumentTypeChange" class="mt-1 w-full h-10 rounded-xl border border-crm-border bg-crm-field px-3 outline-none focus:border-crm-accent">
                           <option v-for="option in settlementDocumentTypeOptions" :key="`settlement-doc-type-${option.value}`" :value="option.value">[[ option.label ]]</option>
                         </select>
                         <div v-if="['incoming_payment', 'outgoing_payment'].includes(companySettlementDocumentForm.documentType)" class="mt-1 text-xs text-crm-muted">Незачтённый остаток станет авансом.</div>
+                      </label>
+                      <label v-if="settlementCanGenerate" class="block">
+                        <span class="text-sm text-crm-muted">Способ создания</span>
+                        <select v-model="registerExistingDocument" @change="clearUiErrors({ modalOnly: true })" class="mt-1 w-full h-10 rounded-xl border border-crm-border bg-crm-field px-3 outline-none focus:border-crm-accent">
+                          <option :value="false">Сформировать DOCX</option>
+                          <option :value="true">Учесть готовый документ</option>
+                        </select>
                       </label>
                       <label class="block">
                         <span class="text-sm text-crm-muted">Договор</span>
@@ -4779,83 +4786,96 @@
                         </select>
                       </label>
                       <label class="block">
-                        <span class="text-sm text-crm-muted">Сделка <span v-if="settlementDocumentIsRealization(companySettlementDocumentForm.documentType)" class="text-red-300">*</span></span>
+                        <span class="text-sm text-crm-muted">Сделка <span v-if="settlementGenerateMode || settlementDocumentIsRealization(companySettlementDocumentForm.documentType)" class="text-red-300">*</span></span>
                         <select v-model="companySettlementDocumentForm.dealId" @change="syncCompanySettlementAmountFromDeal" class="mt-1 w-full h-10 rounded-xl border border-crm-border bg-crm-field px-3 outline-none focus:border-crm-accent">
-                          <option :value="null">Не выбрана</option>
+                          <option :value="null">[[ settlementGenerateMode ? 'Выберите сделку' : 'Не выбрана' ]]</option>
                           <option v-for="deal in companySettlementDealOptions()" :key="`settlement-deal-option-${deal.id}`" :value="deal.id">
                             [[ deal.title || `Сделка #${deal.id}` ]]
                           </option>
                         </select>
                       </label>
-                      <label v-if="settlementDocumentNeedsDirection(companySettlementDocumentForm.documentType)" class="block">
-                        <span class="text-sm text-crm-muted">Направление</span>
-                        <select v-model="companySettlementDocumentForm.flowDirection" class="mt-1 w-full h-10 rounded-xl border border-crm-border bg-crm-field px-3 outline-none focus:border-crm-accent">
-                          <option value="">Выберите направление</option>
-                          <option v-for="option in settlementDirectionOptions" :key="`settlement-direction-${option.value}`" :value="option.value">[[ option.label ]]</option>
-                        </select>
-                      </label>
-                      <label v-if="settlementDocumentIsRealization(companySettlementDocumentForm.documentType)" class="block">
-                        <span class="text-sm text-crm-muted">Статус акта</span>
-                        <select v-model="companySettlementDocumentForm.realizationStatus" class="mt-1 w-full h-10 rounded-xl border border-crm-border bg-crm-field px-3 outline-none focus:border-crm-accent">
-                          <option v-for="option in settlementRealizationStatusOptions" :key="`settlement-realization-status-${option.value}`" :value="option.value">[[ option.label ]]</option>
-                        </select>
-                      </label>
-                      <label class="block">
-                        <span class="text-sm text-crm-muted">Название</span>
-                        <input v-model="companySettlementDocumentForm.title" type="text" class="mt-1 w-full h-10 rounded-xl border border-crm-border bg-crm-field px-3 outline-none focus:border-crm-accent" />
-                      </label>
-                      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        <label class="block">
-                          <span class="text-sm text-crm-muted">Дата документа</span>
-                          <input v-model="companySettlementDocumentForm.documentDate" type="date" class="mt-1 w-full h-10 rounded-xl border border-crm-border bg-crm-field px-3 outline-none focus:border-crm-accent" />
-                        </label>
-                        <label class="block">
-                          <span class="text-sm text-crm-muted">Срок оплаты</span>
-                          <input v-model="companySettlementDocumentForm.dueDate" type="date" class="mt-1 w-full h-10 rounded-xl border border-crm-border bg-crm-field px-3 outline-none focus:border-crm-accent" />
-                        </label>
-                      </div>
-                      <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        <label class="block">
-                          <span class="text-sm text-crm-muted">Сумма</span>
-                          <input v-model="companySettlementDocumentForm.amount" type="number" min="0" step="0.01" class="mt-1 w-full h-10 rounded-xl border border-crm-border bg-crm-field px-3 outline-none focus:border-crm-accent" />
-                        </label>
-                        <label class="block">
-                          <span class="text-sm text-crm-muted">Валюта</span>
-                          <select v-model="companySettlementDocumentForm.currency" class="mt-1 w-full h-10 rounded-xl border border-crm-border bg-crm-field px-3 outline-none focus:border-crm-accent">
-                            <option value="RUB">RUB</option>
-                            <option value="KZT">KZT</option>
-                            <option value="USD">USD</option>
-                            <option value="EUR">EUR</option>
+                      <p v-if="settlementGenerateMode" class="text-sm text-crm-muted">
+                        [[ companySettlementDealOptions().length
+                          ? 'На следующем шаге проверьте позиции и сумму. Файл появится в сделке и во взаиморасчётах.'
+                          : 'Для формирования файла нужна сделка. Создайте её в карточке компании или выберите «Учесть готовый документ».' ]]
+                      </p>
+                      <template v-else>
+                        <p v-if="settlementCanGenerate" class="text-sm text-crm-muted">Документ сохранится только во взаиморасчётах. Готовый файл можно прикрепить ниже.</p>
+                        <label v-if="settlementDocumentNeedsDirection(companySettlementDocumentForm.documentType)" class="block">
+                          <span class="text-sm text-crm-muted">Направление</span>
+                          <select v-model="companySettlementDocumentForm.flowDirection" class="mt-1 w-full h-10 rounded-xl border border-crm-border bg-crm-field px-3 outline-none focus:border-crm-accent">
+                            <option value="">Выберите направление</option>
+                            <option v-for="option in settlementDirectionOptions" :key="`settlement-direction-${option.value}`" :value="option.value">[[ option.label ]]</option>
                           </select>
                         </label>
-                      </div>
-                      <label class="block">
-                        <span class="text-sm text-crm-muted">Файл документа</span>
-                        <input
-                          ref="companySettlementDocumentFileInput"
-                          type="file"
-                          @change="handleCompanySettlementDocumentFileInput"
-                          class="mt-1 block w-full rounded-xl border border-crm-border bg-crm-field px-3 py-2 text-sm text-white file:mr-3 file:rounded-lg file:border-0 file:bg-crm-panelSoft file:px-3 file:py-2 file:text-sm file:font-medium file:text-white"
-                        />
-                        <div v-if="companySettlementDocumentForm.fileName" class="mt-2 text-xs text-crm-muted [overflow-wrap:anywhere]">
-                          Выбран файл: [[ companySettlementDocumentForm.fileName ]]
+                        <label v-if="settlementDocumentIsRealization(companySettlementDocumentForm.documentType)" class="block">
+                          <span class="text-sm text-crm-muted">Статус акта</span>
+                          <select v-model="companySettlementDocumentForm.realizationStatus" class="mt-1 w-full h-10 rounded-xl border border-crm-border bg-crm-field px-3 outline-none focus:border-crm-accent">
+                            <option v-for="option in settlementRealizationStatusOptions" :key="`settlement-realization-status-${option.value}`" :value="option.value">[[ option.label ]]</option>
+                          </select>
+                        </label>
+                        <label class="block">
+                          <span class="text-sm text-crm-muted">Название</span>
+                          <input v-model="companySettlementDocumentForm.title" type="text" class="mt-1 w-full h-10 rounded-xl border border-crm-border bg-crm-field px-3 outline-none focus:border-crm-accent" />
+                        </label>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          <label class="block">
+                            <span class="text-sm text-crm-muted">Дата документа</span>
+                            <input v-model="companySettlementDocumentForm.documentDate" type="date" class="mt-1 w-full h-10 rounded-xl border border-crm-border bg-crm-field px-3 outline-none focus:border-crm-accent" />
+                          </label>
+                          <label class="block">
+                            <span class="text-sm text-crm-muted">Срок оплаты</span>
+                            <input v-model="companySettlementDocumentForm.dueDate" type="date" class="mt-1 w-full h-10 rounded-xl border border-crm-border bg-crm-field px-3 outline-none focus:border-crm-accent" />
+                          </label>
                         </div>
-                      </label>
-                      <label class="block">
-                        <span class="text-sm text-crm-muted">Комментарий</span>
-                        <textarea v-model="companySettlementDocumentForm.note" rows="2" class="mt-1 w-full rounded-xl border border-crm-border bg-crm-field px-3 py-2 outline-none focus:border-crm-accent"></textarea>
-                      </label>
+                        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          <label class="block">
+                            <span class="text-sm text-crm-muted">Сумма</span>
+                            <input v-model="companySettlementDocumentForm.amount" type="number" min="0" step="0.01" class="mt-1 w-full h-10 rounded-xl border border-crm-border bg-crm-field px-3 outline-none focus:border-crm-accent" />
+                          </label>
+                          <label class="block">
+                            <span class="text-sm text-crm-muted">Валюта</span>
+                            <select v-model="companySettlementDocumentForm.currency" class="mt-1 w-full h-10 rounded-xl border border-crm-border bg-crm-field px-3 outline-none focus:border-crm-accent">
+                              <option value="RUB">RUB</option>
+                              <option value="KZT">KZT</option>
+                              <option value="USD">USD</option>
+                              <option value="EUR">EUR</option>
+                            </select>
+                          </label>
+                        </div>
+                        <label class="block">
+                          <span class="text-sm text-crm-muted">Файл документа</span>
+                          <input
+                            ref="companySettlementDocumentFileInput"
+                            type="file"
+                            @change="handleCompanySettlementDocumentFileInput"
+                            class="mt-1 block w-full rounded-xl border border-crm-border bg-crm-field px-3 py-2 text-sm text-white file:mr-3 file:rounded-lg file:border-0 file:bg-crm-panelSoft file:px-3 file:py-2 file:text-sm file:font-medium file:text-white"
+                          />
+                          <div v-if="companySettlementDocumentForm.fileName" class="mt-2 text-xs text-crm-muted [overflow-wrap:anywhere]">
+                            Выбран файл: [[ companySettlementDocumentForm.fileName ]]
+                          </div>
+                        </label>
+                        <label class="block">
+                          <span class="text-sm text-crm-muted">Комментарий</span>
+                          <textarea v-model="companySettlementDocumentForm.note" rows="2" class="mt-1 w-full rounded-xl border border-crm-border bg-crm-field px-3 py-2 outline-none focus:border-crm-accent"></textarea>
+                        </label>
+                      </template>
                       <p v-if="modalErrorMessage" role="alert" class="text-sm text-red-300">[[ modalErrorMessage ]]</p>
-                      <button type="button" @click="createCompanySettlementDocument" :disabled="isCompanySettlementSaving" class="h-10 px-4 rounded-xl bg-crm-accent hover:bg-crm-accentHover text-white font-semibold transition disabled:opacity-60 disabled:cursor-not-allowed">
+                      <button v-if="settlementGenerateMode" type="button" @click="openSettlementGenerator"
+                        :disabled="!companySettlementDocumentForm.dealId || isDealActGeneratorPreparing"
+                        class="h-10 px-4 rounded-xl bg-crm-accent hover:bg-crm-accentHover text-white font-semibold transition disabled:opacity-60 disabled:cursor-not-allowed">
+                        [[ isDealActGeneratorPreparing ? 'Подготовка…' : (companySettlementDocumentForm.documentType === 'invoice' ? 'К позициям счёта' : 'К позициям акта') ]]
+                      </button>
+                      <button v-else type="button" @click="createCompanySettlementDocument" :disabled="isCompanySettlementSaving" class="h-10 px-4 rounded-xl bg-crm-accent hover:bg-crm-accentHover text-white font-semibold transition disabled:opacity-60 disabled:cursor-not-allowed">
                         [[ isCompanySettlementSaving ? 'Сохраняем...' : 'Сохранить документ' ]]
                       </button>
                     </div>
 
                     <div v-if="showCompanySettlementAllocationForm" class="settlement-form bg-crm-panel p-4 rounded-xl">
-                      <div class="flex justify-between gap-2"><strong>Закрытие документа</strong><button type="button" @click="showCompanySettlementAllocationForm = false" class="text-sm text-crm-muted">Отмена</button></div>
+                      <div class="flex justify-between gap-2"><strong>Привязать оплату к документу</strong><button type="button" @click="showCompanySettlementAllocationForm = false" class="text-sm text-crm-muted">Отмена</button></div>
                       <p class="text-sm text-crm-muted" v-if="!companySettlementSourceDocuments().length || !companySettlementTargetDocuments().length">Нет подходящей пары. Проверьте остатки, валюту и договор документов.</p>
                       <label class="block">
-                        <span class="text-sm text-crm-muted">Документ-источник</span>
+                        <span class="text-sm text-crm-muted">Оплата или корректировка</span>
                         <select v-model="companySettlementAllocationForm.sourceDocumentId" @change="syncAllocationAmount" class="mt-1 w-full h-10 rounded-xl border border-crm-border bg-crm-field px-3 outline-none focus:border-crm-accent">
                           <option :value="null">Выберите документ</option>
                           <option v-for="document in companySettlementSourceDocuments()" :key="`settlement-source-${document.id}`" :value="document.id">
@@ -4864,7 +4884,7 @@
                         </select>
                       </label>
                       <label class="block">
-                        <span class="text-sm text-crm-muted">Закрываемый документ</span>
+                        <span class="text-sm text-crm-muted">Акт или поступление</span>
                         <select v-model="companySettlementAllocationForm.targetDocumentId" @change="syncAllocationAmount" class="mt-1 w-full h-10 rounded-xl border border-crm-border bg-crm-field px-3 outline-none focus:border-crm-accent">
                           <option :value="null">Выберите документ</option>
                           <option v-for="document in companySettlementTargetDocuments()" :key="`settlement-target-${document.id}`" :value="document.id">
@@ -4874,7 +4894,7 @@
                       </label>
                       <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
                         <label class="block">
-                          <span class="text-sm text-crm-muted">Сумма закрытия</span>
+                          <span class="text-sm text-crm-muted">Сумма оплаты</span>
                           <span v-if="settlementAllocationLimit" class="block text-xs text-crm-muted">Доступно до [[ settlementAllocationLimit.toLocaleString('ru-RU') ]]</span>
                           <input v-model="companySettlementAllocationForm.amount" type="number" min="0" step="0.01" class="mt-1 w-full h-10 rounded-xl border border-crm-border bg-crm-field px-3 outline-none focus:border-crm-accent" />
                         </label>
@@ -4888,7 +4908,7 @@
                         <textarea v-model="companySettlementAllocationForm.note" rows="2" class="mt-1 w-full rounded-xl border border-crm-border bg-crm-field px-3 py-2 outline-none focus:border-crm-accent"></textarea>
                       </label>
                       <button type="button" @click="createCompanySettlementAllocation" :disabled="isCompanySettlementSaving || !(companySettlementAllocationForm.amount > 0 && companySettlementAllocationForm.amount <= settlementAllocationLimit)" class="h-10 px-4 rounded-xl bg-crm-accent hover:bg-crm-accentHover text-white font-semibold transition disabled:opacity-60 disabled:cursor-not-allowed">
-                        [[ isCompanySettlementSaving ? 'Сохраняем...' : 'Сохранить закрытие' ]]
+                        [[ isCompanySettlementSaving ? 'Сохраняем...' : 'Привязать оплату' ]]
                       </button>
                     </div>
                   </div>
@@ -4948,7 +4968,7 @@
                         Документы не найдены. <button type="button" class="text-crm-accent" @click="resetSettlementFilters">Сбросить фильтры</button>
                       </div>
                       <div v-else>
-                        <div v-for="document in filteredSettlementDocuments" :key="document.id" class="settlement-row">
+                        <div v-for="document in filteredSettlementDocuments" :key="document.id" :id="`settlement-document-${document.id}`" class="settlement-row">
                           <div class="flex flex-wrap items-center justify-between gap-3">
                             <div class="min-w-0">
                               <div class="text-sm font-semibold text-white">
@@ -4978,6 +4998,8 @@
                                   <path d="M11 2.75V7.5h4.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
                                 </svg>
                               </a>
+                              <button v-if="document.dealDocumentId && document.dealId" type="button" class="billing-action"
+                                @click="openCommunicationsFromDealDocument({ id: document.dealDocumentId }, document)">Отправить</button>
                               <span v-if="document.documentType !== 'invoice'" :class="settlementDocumentStatusClass(document)" class="inline-flex items-center rounded-full border px-3 py-1 text-xs font-semibold">
                                 [[ settlementDocumentStatusLabel(document) ]]
                               </span>
@@ -4988,7 +5010,9 @@
                                 class="rounded-lg border px-2 py-1 text-xs">
                                 <option v-for="status in settlementRealizationStatusOptions" :key="status.value" :value="status.value">[[ status.label ]]</option>
                               </select>
-                              <button v-if="document.openAmount > 0 && (document.canAllocateAsSource || document.canAllocateAsTarget)" type="button" @click="openSettlementAllocation(document)" class="billing-action">Зачесть</button>
+                              <button v-if="document.openAmount > 0 && (document.canAllocateAsSource || document.canAllocateAsTarget)" type="button" @click="openSettlementAllocation(document)" class="billing-action">
+                                [[ document.canAllocateAsTarget ? 'Привязать оплату' : 'Привязать к документу' ]]
+                              </button>
                             </div>
                           </div>
                           <div v-if="document.documentType !== 'invoice' && document.closedAmount > 0" class="mt-2 text-sm text-crm-muted">
@@ -6804,7 +6828,7 @@
               <header class="flex items-center justify-between gap-3 border-b border-crm-border px-4 py-4">
                 <div class="min-w-0">
                   <h2 id="billing-title" class="text-lg font-semibold text-white">[[ dealDocumentGeneratorMeta.title ]]</h2>
-                  <div class="text-sm text-crm-muted break-words">[[ forms.deals.title ]]</div>
+                  <div class="text-sm text-crm-muted break-words">[[ generatorDealTitle ]]</div>
                   <div v-if="dealDocumentGeneratorTargetName" class="text-xs text-crm-muted break-words">
                     [[ dealDocumentGeneratorMode === 'edit' ? 'Номер сохранится' : 'По счёту' ]] · [[ dealDocumentGeneratorTargetName ]]
                   </div>
@@ -6829,6 +6853,16 @@
                       </option>
                     </select>
                   </label>
+                  <template v-if="dealDocumentGeneratorMode === 'create'">
+                    <label class="block">
+                      <span class="text-sm text-crm-muted">Дата документа</span>
+                      <input v-model="dealActGeneratorForm.documentDate" type="date" class="mt-1 h-10 w-full rounded-xl border border-crm-border bg-crm-field px-3 text-sm outline-none focus:border-crm-accent" />
+                    </label>
+                    <label class="block">
+                      <span class="text-sm text-crm-muted">Срок оплаты</span>
+                      <input v-model="dealActGeneratorForm.dueDate" type="date" class="mt-1 h-10 w-full rounded-xl border border-crm-border bg-crm-field px-3 text-sm outline-none focus:border-crm-accent" />
+                    </label>
+                  </template>
                 </div>
                 <div v-if="selectedDealDocumentGeneratorHourlyRate > 0" class="mt-2 text-sm text-crm-muted">
                   Ставка по договору · [[ formatSettlementAmount(selectedDealDocumentGeneratorHourlyRate, selectedDealDocumentGeneratorContract.currency || dealActGeneratorCurrency) ]] / час
@@ -6880,6 +6914,6 @@
 
   <script src="{% static 'js/vendor/vue.global.prod.js' %}" onerror="this.onerror=null;this.src='/crm/_asset/js/vendor/vue.global.prod.js'"></script>
   <script src="/crm/_asset/js/crm/collections.js?v=3" onerror="this.onerror=null;this.src='{% static 'js/crm/collections.js' %}'"></script>
-  <script src="/crm/_asset/js/crm-app.js?v=4" onerror="this.onerror=null;this.src='{% static 'js/crm-app.js' %}?v=4'"></script>
+  <script src="/crm/_asset/js/crm-app.js?v=5" onerror="this.onerror=null;this.src='{% static 'js/crm-app.js' %}?v=5'"></script>
 </body>
 </html>
